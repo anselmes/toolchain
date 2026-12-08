@@ -31,18 +31,13 @@ CLUSTERS=(
 )
 
 SERVICES=(
-  # coder
   # gatekeeper
-  # gitea
-  # keycloak
-  # kubevirt
   # nico
-  # sonarqube
-  # temporal
   aistor
   ca
   ccm
   cni
+  coder
   csi
   data
   edns
@@ -50,10 +45,13 @@ SERVICES=(
   fleet
   flux
   gateway
+  gitea
   gwapi
   headscale
+  keycloak
   kgst
   knative
+  kubevirt
   ldap
   maas
   monitoring
@@ -64,6 +62,8 @@ SERVICES=(
   operator
   pinniped
   semaphore
+  sonarqube
+  temporal
   vault
 )
 
