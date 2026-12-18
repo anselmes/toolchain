@@ -16,12 +16,17 @@ configure_system() {
   "${sudo[@]}" swapoff -a || true
   "${sudo[@]}" sed -ri '/\sswap\s/s/^#?/#/' /etc/fstab
 
-  # set locale
-  "${sudo[@]}" localectl set-locale LANG="${locale}"
+  # localectl and timedatectl need a running systemd, which plain containers lack
+  if [[ -d /run/systemd/system ]]; then
+    # set locale
+    "${sudo[@]}" localectl set-locale LANG="${locale}"
 
-  # set timezone
-  "${sudo[@]}" timedatectl set-ntp true
-  "${sudo[@]}" timedatectl set-timezone "${timezone}"
+    # set timezone
+    "${sudo[@]}" timedatectl set-ntp true
+    "${sudo[@]}" timedatectl set-timezone "${timezone}"
+  else
+    echo "systemd is not running: skipping locale and timezone" >&2
+  fi
 }
 
 # If script is run directly (not sourced), call the function
