@@ -90,6 +90,18 @@ class ParseChatExportTests(unittest.TestCase):
             self.assertEqual(len(list(Path(tmp, "out2").rglob("_escape_x"))), 1)
             self.assertFalse(Path("/escape/x/t.md").exists())
 
+    def test_categories_that_share_a_directory_are_rejected(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp, "export.json")
+            source.write_text("[]", encoding="utf-8")
+            for categories in (
+                {"a/b": ["x"], "a_b": ["y"]},
+                {"General_": [], "General?": []},
+            ):
+                with self.subTest(categories=categories), self.assertRaises(ToolError):
+                    parser.parse_chat_export(source, Path(tmp, "out"), categories)
+            self.assertFalse(Path(tmp, "out").exists())
+
     def test_accepts_the_conversations_wrapper(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             source, out = Path(tmp, "c.json"), Path(tmp, "out")

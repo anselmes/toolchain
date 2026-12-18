@@ -84,9 +84,15 @@ def parse_chat_export(
     """Write one Markdown file per conversation under year/month/category."""
     if keywords is None:
         keywords = KEYWORDS
-    # Reject unusable category names before anything is written.
-    for category in keywords:
-        safe_directory(category)
+    # Reject unusable or colliding category names before anything is written; the "General"
+    # fallback is a category too.
+    owners: dict[str, str] = {}
+    for category in (*keywords, "General"):
+        directory = safe_directory(category)
+        if owners.setdefault(directory, category) != category:
+            raise ToolError(
+                f"categories {owners[directory]!r} and {category!r} would share the directory {directory!r}"
+            )
     with open(input_path, "r", encoding="utf-8") as f:
         data = json.load(f)
 
