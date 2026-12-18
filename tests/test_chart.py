@@ -191,7 +191,7 @@ class BuildTests(unittest.TestCase):
         ref = chart.ChartRef("g", "n", Path("g/n"), "g")
         calls: list[list] = []
 
-        def fake_run(command, **kwargs):  # noqa: ANN001
+        def fake_run(command, **_kwargs):  # noqa: ANN001
             calls.append([str(c) for c in command])
             out = (
                 "Successfully packaged chart and saved it to: /out/n-1.tgz\n"

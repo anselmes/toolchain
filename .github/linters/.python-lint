@@ -16,6 +16,8 @@ disable =
     too-few-public-methods,
     too-many-lines,
     broad-exception-caught,
+    duplicate-code,
+    consider-using-with,
     logging-fstring-interpolation
 
 [FORMAT]

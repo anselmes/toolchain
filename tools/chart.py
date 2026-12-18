@@ -143,7 +143,9 @@ def build(ref: ChartRef, output_dir: Path, template: bool) -> Path:
 
 
 def parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
-    parser = argparse.ArgumentParser(prog="chart", description=__doc__.split("\n\n")[0])
+    parser = argparse.ArgumentParser(
+        prog="chart", description=__doc__.split("\n\n", maxsplit=1)[0]
+    )
     add_common_arguments(parser)
     parser.add_argument("--registry", help="OCI registry, e.g. oci://host/path")
     parser.add_argument(

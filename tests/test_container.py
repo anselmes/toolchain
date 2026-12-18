@@ -42,22 +42,22 @@ class ContainerTests(unittest.TestCase):
 
     def test_build_command(self) -> None:
         image = container.Image("web", Path("build/image/Dockerfile.web"))
-        args = dict(
-            repository="r/o",
-            tag="1.0",
-            platforms=["linux/amd64", "linux/arm64"],
-            source="https://s",
-            licenses="GPL-3.0",
-            rev="abc",
-            context=Path(),
+        args = (
+            "r/o",
+            "1.0",
+            ["linux/amd64", "linux/arm64"],
+            "https://s",
+            "GPL-3.0",
+            "abc",
+            Path(),
         )
-        cmd = container.build_command(image, latest=True, push=True, **args)
+        cmd = container.build_command(image, *args, latest=True, push=True)
         self.assertIn("r/o/web:1.0", cmd)
         self.assertIn("r/o/web:latest", cmd)
         self.assertIn("--push", cmd)
         self.assertEqual(cmd[cmd.index("--platform") + 1], "linux/amd64,linux/arm64")
         self.assertIn("index,manifest:org.opencontainers.image.source=https://s", cmd)
-        cmd = container.build_command(image, latest=False, push=False, **args)
+        cmd = container.build_command(image, *args, latest=False, push=False)
         self.assertNotIn("--push", cmd)
         self.assertNotIn("r/o/web:latest", cmd)
 
@@ -90,7 +90,7 @@ class ContainerTests(unittest.TestCase):
             good.write_text('{"containerimage.digest": "sha256:abc"}')
             self.assertEqual(container.pushed_digest(good), "sha256:abc")
             empty = Path(scratch, "empty.json")
-            empty.write_text("{}")
+            empty.write_text("{}", encoding="utf-8")
             for bad in (empty, Path(scratch, "missing.json")):
                 with self.subTest(bad=bad.name), self.assertRaises(ToolError):
                     container.pushed_digest(bad)

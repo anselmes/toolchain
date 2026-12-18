@@ -239,7 +239,7 @@ def build_command(
 
 def parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        prog="container", description=__doc__.split("\n\n")[0]
+        prog="container", description=__doc__.split("\n\n", maxsplit=1)[0]
     )
     add_common_arguments(parser)
     parser.add_argument(
@@ -300,7 +300,8 @@ def cli(argv: Sequence[str] | None) -> int:
     repository = settings.get("repository", args.repository, default="").rstrip("/")
     if upload and not repository:
         raise ToolError(
-            "repository is required to push: pass --repository, set TOOLCHAIN_CONTAINER_REPOSITORY, or add it to --config"
+            "repository is required to push: pass --repository, set "
+            "TOOLCHAIN_CONTAINER_REPOSITORY, or add it to --config"
         )
     explicit = settings.get("source", args.source, default=None)
     source = sanitize_source(explicit) if explicit else default_source()
