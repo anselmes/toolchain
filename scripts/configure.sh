@@ -1,23 +1,30 @@
 #!/bin/bash
 
 configure_system() {
-	local locale="${1:-C.UTF-8}"
-	local timezone="${2:-UTC}"
+  local locale="${1:-C.UTF-8}"
+  local timezone="${2:-UTC}"
 
-	set -eux
+  set -eux
 
-	# disable swap
-	swapoff -a && sed -ri '/\sswap\s/s/^#?/#/' /etc/fstab
+  # the devcontainer runs as a regular user, so escalate unless already root
+  local -a sudo=()
+  if [[ $(id -u) -ne 0 ]]; then
+    sudo=(sudo)
+  fi
 
-	# set locale
-	localectl set-locale LANG="${locale}"
+  # disable swap; swapoff fails when there is no swap, which is fine
+  "${sudo[@]}" swapoff -a || true
+  "${sudo[@]}" sed -ri '/\sswap\s/s/^#?/#/' /etc/fstab
 
-	# set timezone
-	timedatectl set-ntp true
-	timedatectl set-timezone "${timezone}"
+  # set locale
+  "${sudo[@]}" localectl set-locale LANG="${locale}"
+
+  # set timezone
+  "${sudo[@]}" timedatectl set-ntp true
+  "${sudo[@]}" timedatectl set-timezone "${timezone}"
 }
 
 # If script is run directly (not sourced), call the function
 if [[ ${BASH_SOURCE[0]} == "${0}" ]]; then
-	configure_system "$@"
+  configure_system "$@"
 fi

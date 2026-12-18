@@ -10,7 +10,7 @@ FROM ${BASE_IMAGE}
 ENV DEBIAN_FRONTEND=noninteractive
 
 # checkov:skip=CKV2_DOCKER_1
-# hadolint ignore=DL3008 # the base image tracks the distribution, so pinned versions go stale
+# hadolint ignore=DL3008,SC3054 # the base image tracks the distribution, so pinned versions go stale; the heredoc runs under bash
 RUN <<EOF
 #!/bin/bash
 

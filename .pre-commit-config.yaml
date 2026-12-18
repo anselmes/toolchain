@@ -20,7 +20,7 @@ repos:
   - repo: local
     hooks:
       - id: actions-lock-verify
-        entry: gh actions-lock --verify-local
+        entry: hack/verify-actions-lock.sh
         files: ^\.github/workflows/
         language: system
         name: Verify GitHub Actions lockfile
