@@ -9,6 +9,7 @@ import re
 import sys
 import tempfile
 from collections.abc import Sequence
+from dataclasses import dataclass
 from pathlib import Path
 from xml.etree import ElementTree  # nosec B405 - parses virt-install output only
 
@@ -34,6 +35,12 @@ DEFAULT_VIRT_TYPE = "hvf"
 DEFAULT_OS_VARIANT = "ubuntu24.04"
 DEFAULT_TCP_ADDRESS = "127.0.0.1"
 MAC_PREFIX = "54:54:00"  # locally administered
+VMNET_MODES = ("shared", "host", "bridged", "none")
+VMNET_BACKENDS = {
+    "shared": "vmnet-shared",
+    "host": "vmnet-host",
+    "bridged": "vmnet-bridge",
+}
 
 
 def generate_mac(rng: random.Random | None = None) -> str:
@@ -42,9 +49,30 @@ def generate_mac(rng: random.Random | None = None) -> str:
     return f"{MAC_PREFIX}:{rng.randrange(256):02x}:{rng.randrange(256):02x}:{rng.randrange(256):02x}"
 
 
-def qemu_networks(local: bool, public: bool, macs: dict[str, str]) -> str:
-    """The ``-netdev``/``-device`` string; vmnet-shared is always present."""
-    parts = [("vmnet-shared", "mgmt", macs["shared"])]
+def default_vmnet() -> str:
+    """vmnet is Apple's framework: on by default on macOS, off (user-mode NIC) elsewhere."""
+    return "shared" if sys.platform == "darwin" else "none"
+
+
+def qemu_networks(vmnet: str, local: bool, public: bool, macs: dict[str, str]) -> str:
+    """The ``-netdev``/``-device`` string for the management NIC and the optional vmnet extras.
+
+    ``vmnet="none"`` uses QEMU user-mode networking, which needs no privileges.
+    """
+    if vmnet not in VMNET_MODES:
+        raise ToolError(f"unknown vmnet mode {vmnet!r} (use {', '.join(VMNET_MODES)})")
+    if vmnet == "none":
+        if local or public:
+            raise ToolError(
+                "--local and --public need vmnet; do not combine with --vmnet none"
+            )
+        parts = [("user", "mgmt", macs["shared"])]
+    else:
+        if sys.platform != "darwin":
+            raise ToolError(
+                f"--vmnet {vmnet} is only available on macOS; use --vmnet none"
+            )
+        parts = [(VMNET_BACKENDS[vmnet], "mgmt", macs["shared"])]
     if local:
         parts.append(("vmnet-host", "local", macs["local"]))
     if public:
@@ -53,6 +81,90 @@ def qemu_networks(local: bool, public: bool, macs: dict[str, str]) -> str:
         f"-netdev {backend},id={ident} -device virtio-net-device,netdev={ident},mac={mac}"
         for backend, ident, mac in parts
     )
+
+
+@dataclass(frozen=True)
+class Interface:
+    """One libvirt ``<interface>`` added to the domain."""
+
+    kind: str
+    mac: str
+    model: str = "virtio"
+    boot: int | None = None
+    source: str = ""  # network/bridge name
+    address: str = DEFAULT_TCP_ADDRESS
+    port: int = 0
+    local_port: int = 0
+
+
+INTERFACE_KINDS = ("udp", "network", "bridge", "user")
+
+
+def parse_interface(spec: str, rng: random.Random | None = None) -> Interface:
+    """Parse ``TYPE[,POSITIONAL...][,key=value...]``.
+
+    ``udp,PORT,LOCAL``, ``network,NAME``, ``bridge,NAME`` and ``user``; the keys ``mac``,
+    ``model``, ``boot`` and (udp) ``address`` are optional.
+    """
+    kind, *tokens = [token.strip() for token in spec.split(",")]
+    if kind not in INTERFACE_KINDS:
+        raise ToolError(
+            f"unknown interface type {kind!r} in {spec!r} (use {', '.join(INTERFACE_KINDS)})"
+        )
+    positional = [token for token in tokens if "=" not in token]
+    keys = dict(token.split("=", 1) for token in tokens if "=" in token)
+    unknown = set(keys) - {"mac", "model", "boot", "address"}
+    if unknown:
+        raise ToolError(f"unknown interface key(s) {sorted(unknown)} in {spec!r}")
+    wanted = {"udp": 2, "network": 1, "bridge": 1, "user": 0}[kind]
+    if len(positional) != wanted:
+        raise ToolError(
+            f"interface {spec!r} needs {wanted} positional value(s), got {len(positional)}"
+        )
+    try:
+        boot = int(keys["boot"]) if "boot" in keys else None
+        ports = [int(value) for value in positional] if kind == "udp" else []
+    except ValueError as error:
+        raise ToolError(f"invalid number in interface {spec!r}") from error
+    return Interface(
+        kind=kind,
+        mac=keys.get("mac") or generate_mac(rng),
+        model=keys.get("model", "virtio"),
+        boot=boot,
+        source=positional[0] if kind in ("network", "bridge") else "",
+        address=keys.get("address", DEFAULT_TCP_ADDRESS),
+        port=ports[0] if ports else 0,
+        local_port=ports[1] if ports else 0,
+    )
+
+
+def interface_xml(iface: Interface) -> str:
+    """The ``<interface>`` element, laid out like the working examples."""
+    lines = [
+        f'    <interface type="{iface.kind}">',
+        f'      <mac address="{iface.mac}"/>',
+    ]
+    if iface.kind == "udp":
+        lines += [
+            f'      <source address="{iface.address}" port="{iface.port}">',
+            f'        <local address="{iface.address}" port="{iface.local_port}"/>',
+            "      </source>",
+        ]
+    elif iface.kind in ("network", "bridge"):
+        lines.append(f'      <source {iface.kind}="{iface.source}"/>')
+    lines.append(f'      <model type="{iface.model}"/>')
+    if iface.boot is not None:
+        lines.append(f'      <boot order="{iface.boot}"/>')
+    lines.append("    </interface>")
+    return "\n".join(lines) + "\n"
+
+
+def add_interfaces(xml: str, interfaces: Sequence[Interface]) -> str:
+    """Insert the interfaces, in order, at the end of ``<devices>``."""
+    if not interfaces:
+        return xml
+    block = "".join(interface_xml(iface) for iface in interfaces)
+    return xml.replace("</devices>", block + "  </devices>", 1)
 
 
 QEMU_NAMESPACE = "http://libvirt.org/schemas/domain/qemu/1.0"
@@ -136,7 +248,7 @@ def build_command(
       "--xml", f"./devices/interface/source/@port={opts.tcp_port}",
     ]  # fmt: skip
     command.append(
-        f"--qemu-commandline=-M highmem=on {qemu_networks(opts.local, opts.public, macs)}"
+        f"--qemu-commandline=-M highmem=on {qemu_networks(str(settings.get('vmnet', default_vmnet())), opts.local, opts.public, macs)}"
     )
     # --dry-run stops virt-install creating storage.
     command += ["--dry-run", "--print-xml"]
@@ -170,6 +282,20 @@ def parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
     parser.add_argument("--local", action="store_true", help="add a vmnet-host network")
     parser.add_argument(
         "--public", action="store_true", help="add a vmnet-bridge network"
+    )
+    parser.add_argument(
+        "--vmnet",
+        choices=VMNET_MODES,
+        help="management NIC: a vmnet mode (root, macOS only) or none for user-mode "
+        "networking (default shared on macOS, none elsewhere)",
+    )
+    parser.add_argument(
+        "--interface",
+        action="append",
+        default=[],
+        metavar="SPEC",
+        help="add a NIC (repeatable): udp,PORT,LOCAL | network,NAME | bridge,NAME | user, "
+        "then optional mac=, model=, boot=N, address=",
     )
     parser.add_argument(
         "--tcp",
@@ -263,6 +389,7 @@ def cli(argv: Sequence[str] | None) -> int:
         "graphics": s.get("graphics", opts.graphics, default=DEFAULT_GRAPHICS),
         "virt_type": s.get("virt_type", opts.virt_type, default=DEFAULT_VIRT_TYPE),
         "os_variant": s.get("os_variant", opts.os_variant, default=DEFAULT_OS_VARIANT),
+        "vmnet": s.get("vmnet", opts.vmnet, default=default_vmnet()),
         "seed_iso": s.get("seed_iso", opts.seed_iso, default=None),
         "tcp_address": s.get(
             "tcp_address", opts.tcp_address, default=DEFAULT_TCP_ADDRESS
@@ -274,6 +401,8 @@ def cli(argv: Sequence[str] | None) -> int:
         require_commands("virsh")
         destroy(resolved["name"], opts.delete_disks)
         return 0
+    specs = [*opts.interface, *s.config.get("interfaces", [])]
+    interfaces = [parse_interface(spec) for spec in specs]
     macs = {key: generate_mac() for key in ("shared", "local", "public", "tcp")}
     command = build_command(opts, resolved, macs)
     require_commands(
@@ -288,6 +417,7 @@ def cli(argv: Sequence[str] | None) -> int:
     )
 
     xml = run(command, capture=True).stdout
+    xml = add_interfaces(xml, interfaces)
     if not opts.no_tpm:
         xml = add_tpm_override(xml)
 

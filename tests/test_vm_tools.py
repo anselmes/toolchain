@@ -132,6 +132,7 @@ class LibvirtTests(unittest.TestCase):
         "virt_type": "hvf",
         "os_variant": "u",
         "tcp_address": "127.0.0.1",
+        "vmnet": "shared",
     }
 
     def opts(self, **kw: object) -> argparse.Namespace:
@@ -258,6 +259,100 @@ class LibvirtTests(unittest.TestCase):
 
     def test_mac(self) -> None:
         self.assertRegex(libvirt.generate_mac(), r"^54:54:00(:[0-9a-f]{2}){3}$")
+
+
+BMH_01_INTERFACE = """    <interface type="udp">
+      <mac address="54:54:00:89:52:06"/>
+      <source address="127.0.0.1" port="12001">
+        <local address="127.0.0.1" port="11001"/>
+      </source>
+      <model type="virtio"/>
+      <boot order="2"/>
+    </interface>
+"""
+
+
+class LibvirtInterfaceTests(unittest.TestCase):
+    macs = {"shared": "m1", "local": "m2", "public": "m3"}
+
+    def test_udp_renders_like_the_working_example(self) -> None:
+        iface = libvirt.parse_interface("udp,12001,11001,mac=54:54:00:89:52:06,boot=2")
+        self.assertEqual(libvirt.interface_xml(iface), BMH_01_INTERFACE)
+
+    def test_mac_is_generated_and_defaults_apply(self) -> None:
+        iface = libvirt.parse_interface("udp,1,2")
+        self.assertTrue(iface.mac.startswith("54:54:00:"))
+        self.assertIsNone(iface.boot)
+        self.assertEqual(iface.model, "virtio")
+        self.assertNotIn("<boot", libvirt.interface_xml(iface))
+
+    def test_network_bridge_and_user(self) -> None:
+        self.assertIn(
+            '<source network="default"/>',
+            libvirt.interface_xml(libvirt.parse_interface("network,default")),
+        )
+        self.assertIn(
+            '<source bridge="br0"/>',
+            libvirt.interface_xml(libvirt.parse_interface("bridge,br0,model=e1000")),
+        )
+        user = libvirt.interface_xml(libvirt.parse_interface("user"))
+        self.assertIn('<interface type="user">', user)
+        self.assertNotIn("<source", user)
+
+    def test_bad_specs_are_rejected(self) -> None:
+        for spec in (
+            "tap,x",
+            "udp,1",
+            "udp,a,b",
+            "network",
+            "user,x",
+            "udp,1,2,color=red",
+        ):
+            with self.subTest(spec=spec), self.assertRaises(ToolError):
+                libvirt.parse_interface(spec)
+
+    def test_interfaces_go_before_the_end_of_devices_in_order(self) -> None:
+        xml = "<domain><devices><disk/></devices></domain>"
+        first, second = (libvirt.parse_interface(f"udp,{n},{n + 1}") for n in (10, 20))
+        patched = libvirt.add_interfaces(xml, [first, second])
+        self.assertLess(patched.index('port="10"'), patched.index('port="20"'))
+        self.assertLess(patched.index("</interface>"), patched.index("</devices>"))
+        self.assertEqual(libvirt.add_interfaces(xml, []), xml)
+
+    def test_vmnet_modes_on_macos(self) -> None:
+        with mock.patch.object(libvirt.sys, "platform", "darwin"):
+            self.assertEqual(libvirt.default_vmnet(), "shared")
+            shared = libvirt.qemu_networks("shared", True, True, self.macs)
+            self.assertIn("-netdev vmnet-shared,id=mgmt", shared)
+            self.assertIn("vmnet-host,id=local", shared)
+            self.assertIn("vmnet-bridge,id=public", shared)
+            self.assertIn(
+                "-netdev vmnet-host,id=mgmt",
+                libvirt.qemu_networks("host", False, False, self.macs),
+            )
+            self.assertIn(
+                "-netdev vmnet-bridge,id=mgmt",
+                libvirt.qemu_networks("bridged", False, False, self.macs),
+            )
+
+    def test_none_uses_a_user_mode_nic_without_vmnet(self) -> None:
+        networks = libvirt.qemu_networks("none", False, False, self.macs)
+        self.assertEqual(
+            networks,
+            "-netdev user,id=mgmt -device virtio-net-device,netdev=mgmt,mac=m1",
+        )
+        with self.assertRaises(ToolError):
+            libvirt.qemu_networks("none", True, False, self.macs)
+
+    def test_linux_defaults_to_none_and_rejects_vmnet(self) -> None:
+        with mock.patch.object(libvirt.sys, "platform", "linux"):
+            self.assertEqual(libvirt.default_vmnet(), "none")
+            with self.assertRaises(ToolError):
+                libvirt.qemu_networks("shared", False, False, self.macs)
+
+    def test_unknown_mode_is_rejected(self) -> None:
+        with self.assertRaises(ToolError):
+            libvirt.qemu_networks("tap", False, False, self.macs)
 
 
 class SandboxFlashTests(unittest.TestCase):
