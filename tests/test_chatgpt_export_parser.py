@@ -162,6 +162,55 @@ class ParseChatExportTests(unittest.TestCase):
                     parser.parse_chat_export(source, Path(tmp, "out"))
             self.assertFalse(Path(tmp, "out").exists())
 
+    def test_malformed_conversation_fields_are_tool_errors(self) -> None:
+        node = {"message": {"author": {"role": "user"}, "content": {"parts": ["hi"]}}}
+        bad_chats: list[dict[str, object]] = [
+            {"title": 5},
+            {"title": ["x"]},
+            {"create_time": "yesterday"},
+            {"create_time": True},
+            {"create_time": 1e30},
+            {"mapping": {"a": {"message": "text"}}},
+            {"mapping": {"a": {"message": {"content": {}, "author": 1}}}},
+            {
+                "mapping": {
+                    "a": {"message": {"content": [], "author": {"role": "user"}}}
+                }
+            },
+            {"mapping": {"a": {"message": {"content": {}, "author": {"role": 3}}}}},
+            {
+                "mapping": {
+                    "a": {
+                        "message": {
+                            "content": {"parts": "hi"},
+                            "author": {"role": "user"},
+                        }
+                    }
+                }
+            },
+            {
+                "mapping": {
+                    "a": {
+                        "message": {
+                            "content": {"parts": [{"text": 1}]},
+                            "author": {"role": "user"},
+                        }
+                    }
+                }
+            },
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp, "export.json")
+            for chat in bad_chats:
+                source.write_text(json.dumps([chat]), encoding="utf-8")
+                with self.subTest(chat=chat), self.assertRaises(ToolError):
+                    parser.parse_chat_export(source, Path(tmp, "out"))
+            self.assertFalse(Path(tmp, "out").exists())
+            good = {"title": None, "create_time": None, "mapping": {"a": node}}
+            source.write_text(json.dumps([good]), encoding="utf-8")
+            parser.parse_chat_export(source, Path(tmp, "out"))
+            self.assertTrue(list(Path(tmp, "out").rglob("untitled.md")))
+
     def test_a_truncated_export_is_a_tool_error(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             source = Path(tmp, "export.json")

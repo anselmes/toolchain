@@ -131,7 +131,16 @@ class StackFromGhTests(unittest.TestCase):
         self.assertEqual(self.read(text), ["b"])
 
     def test_malformed_output_is_a_resign_error(self) -> None:
-        for text in ("not json", "{}", '{"branches": [1]}', "[]"):
+        texts = (
+            "not json",
+            "{}",
+            '{"branches": [1]}',
+            "[]",
+            '{"branches": [{"name": 1}]}',
+            '{"branches": [{"name": ""}]}',
+            '{"branches": [{"name": null}]}',
+        )
+        for text in texts:
             with self.subTest(text=text), self.assertRaises(resign.ResignError):
                 self.read(text)
 

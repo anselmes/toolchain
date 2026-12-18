@@ -78,6 +78,53 @@ def parse_categories(value: Any) -> dict[str, list[str]]:
     return value
 
 
+def validate_conversation(chat: dict, source: Path) -> None:
+    """Reject a conversation whose fields the parser reads in a shape it cannot handle.
+
+    ChatGPT exports carry ``"title": null`` for untitled chats, which is accepted. Everything
+    else must have the documented type, so a damaged export fails with a message that names the
+    conversation instead of a traceback halfway through writing.
+    """
+    label = chat.get("title") if isinstance(chat.get("title"), str) else "untitled"
+
+    def fail(problem: str) -> ToolError:
+        return ToolError(f"{source}: conversation {label!r} {problem}")
+
+    if chat.get("title") is not None and not isinstance(chat["title"], str):
+        raise fail("has a title that is not a string")
+    create_time = chat.get("create_time")
+    if create_time is not None:
+        if isinstance(create_time, bool) or not isinstance(create_time, (int, float)):
+            raise fail("has a create_time that is not a number")
+        try:
+            datetime.fromtimestamp(create_time)
+        except (OverflowError, OSError, ValueError) as error:
+            raise fail(
+                f"has a create_time outside the supported range ({error})"
+            ) from error
+    mapping = chat.get("mapping", {})
+    if not isinstance(mapping, dict) or not all(
+        isinstance(node, dict) for node in mapping.values()
+    ):
+        raise fail("has a mapping that is not an object of message nodes")
+    for node in mapping.values():
+        message = node.get("message")
+        if message is None:
+            continue
+        content = message.get("content") if isinstance(message, dict) else None
+        author = message.get("author") if isinstance(message, dict) else None
+        if not isinstance(content, dict) or not isinstance(author, dict):
+            raise fail("has a message without a content object and an author object")
+        if not isinstance(author.get("role"), str):
+            raise fail("has a message whose author role is not a string")
+        parts = content.get("parts", [])
+        if not isinstance(parts, list):
+            raise fail("has a message whose content parts are not a list")
+        for part in parts:
+            if isinstance(part, dict) and not isinstance(part.get("text", ""), str):
+                raise fail("has a content part whose text is not a string")
+
+
 def parse_chat_export(
     input_path: Path,
     output_dir: Path,
@@ -112,18 +159,11 @@ def parse_chat_export(
         )
 
     for chat in chats:
-        mapping = chat.get("mapping", {})
-        if not isinstance(mapping, dict) or not all(
-            isinstance(node, dict) for node in mapping.values()
-        ):
-            raise ToolError(
-                f"{input_path}: the mapping of conversation "
-                f"{chat.get('title', 'untitled')!r} must be an object of message nodes"
-            )
+        validate_conversation(chat, input_path)
 
     written: set[str] = set()
     for chat in chats:
-        title = sanitize_filename(chat.get("title", "untitled"))
+        title = sanitize_filename(chat.get("title") or "untitled")
         messages = chat.get("mapping", {})
 
         # Extract message content for category inference

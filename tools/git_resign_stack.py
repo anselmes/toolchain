@@ -108,11 +108,14 @@ def stack_branches_from_gh() -> list[str]:
         )
     try:
         stack = json.loads(result.stdout)
-        return [
+        names = [
             b["name"]
             for b in stack["branches"]
             if not b.get("isMerged") and not b.get("isQueued")
         ]
+        if not all(isinstance(name, str) and name for name in names):
+            raise TypeError("a branch name is not a non-empty string")
+        return names
     except (json.JSONDecodeError, KeyError, TypeError, AttributeError) as error:
         raise ResignError(
             f"could not read the stack from `gh stack view --json` ({error!r}); pass branches or --pattern"
