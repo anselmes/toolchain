@@ -121,10 +121,11 @@ class ContainerTests(unittest.TestCase):
             ("https://u:tok@h.example/o/r.git", "https://h.example/o/r"),
             ("ssh://git@h.example:2222/o/r.git", "https://h.example/o/r"),
             ("git@h.example:o/r.git", "https://h.example/o/r"),
-            ("http://h.example:8080/o/r", "http://h.example:8080/o/r"),
+            ("http://h.example:8080/o/r", "https://h.example:8080/o/r"),
             ("ssh://git@[::1]/o/r", "https://[::1]/o/r"),
             ("https://h.example/o/r?token=x#f", "https://h.example/o/r"),
             ("git@h.example:o/r", "https://h.example/o/r"),
+            ("git@h.example:o/r?token=x#frag", "https://h.example/o/r"),
         ]:
             with self.subTest(given=given):
                 self.assertEqual(container.sanitize_source(given), expected)
@@ -161,6 +162,23 @@ class ContainerTests(unittest.TestCase):
             self.assertEqual(container.revision(), "")
             with self.assertRaises(ToolError):
                 container.revision(required=True)
+
+
+class GitMissingTests(unittest.TestCase):
+    def test_a_local_build_survives_a_missing_git(self) -> None:
+        with mock.patch.object(
+            container, "run", side_effect=container.ToolError("command not found: git")
+        ):
+            self.assertEqual(container.default_source(), "")
+            self.assertEqual(container.default_tag(), "main")
+            self.assertEqual(container.revision(), "")
+
+    def test_a_push_still_requires_git(self) -> None:
+        with mock.patch.object(
+            container, "run", side_effect=container.ToolError("command not found: git")
+        ):
+            with self.assertRaises(container.ToolError):
+                container.default_tag(required=True)
 
 
 class CliTests(unittest.TestCase):

@@ -103,7 +103,9 @@ def plan(
         if only_groups and group not in only_groups:
             continue
         directory = root / spec.get("path", group)
-        names = spec.get("charts") or discover(directory)
+        names = spec.get("charts")
+        if names is None:  # absent: discover; an explicit [] selects nothing
+            names = discover(directory)
         push_path = str(spec.get("push_path", group)).strip("/")
         for name in names:
             ref = ChartRef(group, name, directory / name, push_path)
@@ -200,7 +202,9 @@ def cli(argv: Sequence[str] | None) -> int:
     configure_logging(args.verbose)
     config = load_config(args.config)
     settings = Settings("chart", config)
-    groups = config.get("groups") or discover_groups()
+    groups = config.get("groups")
+    if groups is None:  # absent: discover; an explicit {} selects nothing
+        groups = discover_groups()
     if not groups:
         raise ToolError(
             "no charts found: run from a directory of <group>/<chart>/Chart.yaml, or add `groups` to --config"

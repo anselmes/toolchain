@@ -79,11 +79,15 @@ def _exists(path: Path) -> Path:
 
 def _git(command: list[str], what: str, required: bool) -> str:
     """Output of a git command; when it fails, raise if ``required`` and otherwise warn."""
-    result = run(command, capture=True, check=False)
-    output = result.stdout.strip()
-    if result.returncode == 0 and output:
+    try:
+        result = run(command, capture=True, check=False)
+    except ToolError as error:  # git itself is not installed
+        output, returncode, reason = "", 1, str(error)
+    else:
+        output, returncode = result.stdout.strip(), result.returncode
+        reason = (result.stderr or "").strip() or "no output"
+    if returncode == 0 and output:
         return output
-    reason = (result.stderr or "").strip() or "no output"
     if required:
         raise ToolError(
             f"cannot determine {what} ({reason}); pass it explicitly or run inside the repository"
@@ -114,7 +118,8 @@ def sanitize_source(url: str) -> str:
     url = url.strip()
     scp = re.fullmatch(r"(?:[^@/\s]+@)?([^:/@\s]+):(?!\d+(?:/|$))([^\s]+)", url)
     if scp and "://" not in url:
-        return re.sub(r"\.git$", "", f"https://{scp.group(1)}/{scp.group(2)}")
+        path = re.split(r"[?#]", scp.group(2), maxsplit=1)[0]
+        return re.sub(r"\.git$", "", f"https://{scp.group(1)}/{path}")
     try:
         parts = urlsplit(url)
         host, port = parts.hostname or "", parts.port
@@ -129,13 +134,15 @@ def sanitize_source(url: str) -> str:
         host = f"[{host}]"
     web = parts.scheme in ("http", "https")
     netloc = f"{host}:{port}" if web and port else host
-    scheme = "http" if parts.scheme == "http" else "https"
-    return re.sub(r"\.git$", "", urlunsplit((scheme, netloc, parts.path, "", "")))
+    return re.sub(r"\.git$", "", urlunsplit(("https", netloc, parts.path, "", "")))
 
 
 def default_source() -> str:
     """HTTPS URL of the ``origin`` remote without credentials, or ``""`` outside a repository."""
-    result = run(["git", "remote", "get-url", "origin"], capture=True, check=False)
+    try:
+        result = run(["git", "remote", "get-url", "origin"], capture=True, check=False)
+    except ToolError:  # git is not installed: a local build still works
+        return ""
     url = result.stdout.strip()
     if result.returncode != 0 or not url:
         return ""

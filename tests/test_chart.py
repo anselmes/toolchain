@@ -49,6 +49,11 @@ class PlanTests(unittest.TestCase):
         with self.assertRaises(ToolError):
             chart.plan(self.groups, only_charts=["service/zzz"], root=self.root)
 
+    def test_an_explicit_empty_chart_list_selects_nothing(self) -> None:
+        groups = {"service": {"path": "service", "charts": []}}
+        with self.assertRaises(ToolError):
+            chart.plan(groups, root=self.root)
+
     def test_push_target(self) -> None:
         self.assertEqual(
             chart.push_target("oci://r/charts/", "cluster"), "oci://r/charts/cluster"
@@ -131,6 +136,16 @@ class CliTests(unittest.TestCase):
             mock.patch.object(chart, "run", run),
         ):
             return chart.cli(argv)
+
+    def test_an_explicit_empty_groups_mapping_is_not_discovered(self) -> None:
+        config = Path(tempfile.mkdtemp(), "c.json")
+        config.write_text('{"groups": {}}', encoding="utf-8")
+        with (
+            mock.patch.object(chart, "discover_groups", return_value={"g": {}}),
+            mock.patch.object(chart, "require_commands"),
+        ):
+            with self.assertRaises(ToolError):
+                chart.cli(["--config", str(config)])
 
     def test_without_upload_nothing_is_pushed_or_signed(self) -> None:
         run = mock.Mock()
