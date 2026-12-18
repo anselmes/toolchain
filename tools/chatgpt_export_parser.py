@@ -111,6 +111,16 @@ def parse_chat_export(
             "'conversations' list"
         )
 
+    for chat in chats:
+        mapping = chat.get("mapping", {})
+        if not isinstance(mapping, dict) or not all(
+            isinstance(node, dict) for node in mapping.values()
+        ):
+            raise ToolError(
+                f"{input_path}: the mapping of conversation "
+                f"{chat.get('title', 'untitled')!r} must be an object of message nodes"
+            )
+
     written: set[str] = set()
     for chat in chats:
         title = sanitize_filename(chat.get("title", "untitled"))

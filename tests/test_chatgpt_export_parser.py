@@ -152,6 +152,16 @@ class ParseChatExportTests(unittest.TestCase):
                 with self.subTest(content=content), self.assertRaises(ToolError):
                     parser.parse_chat_export(source, Path(tmp, "out"))
 
+    def test_a_malformed_mapping_is_a_tool_error(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp, "export.json")
+            bad_mappings: list[object] = [[], "x", {"a": 1}, None]
+            for mapping in bad_mappings:
+                source.write_text(json.dumps([{"mapping": mapping}]), encoding="utf-8")
+                with self.subTest(mapping=mapping), self.assertRaises(ToolError):
+                    parser.parse_chat_export(source, Path(tmp, "out"))
+            self.assertFalse(Path(tmp, "out").exists())
+
     def test_a_truncated_export_is_a_tool_error(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             source = Path(tmp, "export.json")
