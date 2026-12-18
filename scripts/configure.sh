@@ -1,20 +1,23 @@
 #!/bin/bash
 
-# SPDX-License-Identifier: GPL-3.0
-# Copyright (c) 2025 Schubert Anselme <schubert@anselm.es>
+configure_system() {
+	local locale="${1:-C.UTF-8}"
+	local timezone="${2:-UTC}"
 
-set -exo pipefail
+	set -eux
 
-PARENT_DIR="$(dirname "${0}")"
-REAL_PARENT_DIR="$(realpath "${PARENT_DIR}")"
-DIR="$(dirname "${REAL_PARENT_DIR}")"
+	# disable swap
+	swapoff -a && sed -ri '/\sswap\s/s/^#?/#/' /etc/fstab
 
-# configure environment
-if [[ ! -d "/home/ubuntu/.oh-my-zsh" ]]; then
-  curl -fsSLo /tmp/ohmyzsh-install.sh https://raw.githubusercontent.com/ohmyzsh/ohmyzsh/master/tools/install.sh
-  bash /tmp/ohmyzsh-install.sh --unattended || true
-  rm -f /tmp/ohmyzsh-install.sh
+	# set locale
+	localectl set-locale LANG="${locale}"
+
+	# set timezone
+	timedatectl set-ntp true
+	timedatectl set-timezone "${timezone}"
+}
+
+# If script is run directly (not sourced), call the function
+if [[ ${BASH_SOURCE[0]} == "${0}" ]]; then
+	configure_system "$@"
 fi
-
-sudo ln -sf "${DIR}/scripts/aliases.sh" /etc/profile.d/aliases.sh
-sudo ln -sf "${DIR}/scripts/environment.sh" /etc/profile.d/environment.sh

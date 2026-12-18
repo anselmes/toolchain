@@ -4,41 +4,41 @@
 # This script configures the Message of the Day for ONIE-compatible Ubuntu systems
 
 setup_motd() {
-  set -euo pipefail
+	set -euo pipefail
 
-  # Get banner type from parameter (default: ubuntu)
-  local BANNER_TYPE="${1:-ubuntu}"
+	# Get banner type from parameter (default: ubuntu)
+	local BANNER_TYPE="${1:-ubuntu}"
 
-  # Configuration
-  local MOTD_DIR="/etc/update-motd.d"
-  local MOTD_SCRIPTS_DIR="/usr/local/bin/motd-scripts"
-  local STATIC_MOTD="/etc/motd"
+	# Configuration
+	local MOTD_DIR="/etc/update-motd.d"
+	local MOTD_SCRIPTS_DIR="/usr/local/bin/motd-scripts"
+	local STATIC_MOTD="/etc/motd"
 
-  # Validate banner type
-  case "${BANNER_TYPE}" in
-    ubuntu|vyos|maas|kcm)
-      echo "Setting up MOTD with '${BANNER_TYPE}' banner..."
-      ;;
-    *)
-      echo "Warning: Unknown banner type '${BANNER_TYPE}', using 'ubuntu' as default"
-      BANNER_TYPE="ubuntu"
-      ;;
-  esac
+	# Validate banner type
+	case "${BANNER_TYPE}" in
+	ubuntu | vyos | maas | kcm)
+		echo "Setting up MOTD with '${BANNER_TYPE}' banner..."
+		;;
+	*)
+		echo "Warning: Unknown banner type '${BANNER_TYPE}', using 'ubuntu' as default"
+		BANNER_TYPE="ubuntu"
+		;;
+	esac
 
-  # Create motd scripts directory
-  mkdir -p "${MOTD_SCRIPTS_DIR}"
+	# Create motd scripts directory
+	mkdir -p "${MOTD_SCRIPTS_DIR}"
 
-  # Disable default Ubuntu MOTD scripts that we don't want
-  for script in 10-help-text 50-motd-news 80-esm 95-hwe-eol; do
-    if [[ -f "${MOTD_DIR}/${script}" ]]; then
-      chmod -x "${MOTD_DIR}/${script}" 2>/dev/null || true
-    fi
-  done
+	# Disable default Ubuntu MOTD scripts that we don't want
+	for script in 10-help-text 50-motd-news 80-esm 95-hwe-eol; do
+		if [[ -f "${MOTD_DIR}/${script}" ]]; then
+			chmod -x "${MOTD_DIR}/${script}" 2>/dev/null || true
+		fi
+	done
 
-  # Create our custom MOTD header (00-header) based on banner type
-  case "${BANNER_TYPE}" in
-    ubuntu)
-      cat > "${MOTD_DIR}/00-header" << 'EOF'
+	# Create our custom MOTD header (00-header) based on banner type
+	case "${BANNER_TYPE}" in
+	ubuntu)
+		cat >"${MOTD_DIR}/00-header" <<'EOF'
 #!/bin/sh
 
 printf "\n"
@@ -55,10 +55,10 @@ printf "\n"
 printf "Welcome to Ubuntu\n"
 printf "================================================\n\n"
 EOF
-      ;;
+		;;
 
-    vyos)
-      cat > "${MOTD_DIR}/00-header" << 'EOF'
+	vyos)
+		cat >"${MOTD_DIR}/00-header" <<'EOF'
 #!/bin/sh
 
 printf "\n"
@@ -75,10 +75,10 @@ printf "\n"
 printf "VyOS Gateway - Network Operating System\n"
 printf "================================================\n\n"
 EOF
-      ;;
+		;;
 
-    maas)
-      cat > "${MOTD_DIR}/00-header" << 'EOF'
+	maas)
+		cat >"${MOTD_DIR}/00-header" <<'EOF'
 #!/bin/sh
 
 printf "\n"
@@ -95,10 +95,10 @@ printf "\n"
 printf "MAAS - Metal as a Service\n"
 printf "================================================\n\n"
 EOF
-      ;;
+		;;
 
-    kcm)
-      cat > "${MOTD_DIR}/00-header" << 'EOF'
+	kcm)
+		cat >"${MOTD_DIR}/00-header" <<'EOF'
 #!/bin/sh
 
 printf "\n"
@@ -115,11 +115,15 @@ printf "\n"
 printf "KCM - Kubernetes Cluster Manager\n"
 printf "================================================\n\n"
 EOF
-      ;;
-  esac
+		;;
+	*)
+		echo "Unknown banner type: ${BANNER_TYPE}" >&2
+		exit 1
+		;;
+	esac
 
-  # Create system information script (01-sysinfo)
-  cat > "${MOTD_DIR}/01-sysinfo" << 'EOF'
+	# Create system information script (01-sysinfo)
+	cat >"${MOTD_DIR}/01-sysinfo" <<'EOF'
 #!/bin/bash
 
 # System Information
@@ -133,8 +137,8 @@ printf "  Load:         $(uptime | awk -F'load average:' '{print $2}' | xargs)\n
 printf "\n"
 EOF
 
-  # Create hardware information script (02-hardware)
-  cat > "${MOTD_DIR}/02-hardware" << 'EOF'
+	# Create hardware information script (02-hardware)
+	cat >"${MOTD_DIR}/02-hardware" <<'EOF'
 #!/bin/bash
 
 # Hardware Information
@@ -156,8 +160,8 @@ fi
 printf "\n"
 EOF
 
-  # Create storage information script (03-storage)
-  cat > "${MOTD_DIR}/03-storage" << 'EOF'
+	# Create storage information script (03-storage)
+	cat >"${MOTD_DIR}/03-storage" <<'EOF'
 #!/bin/bash
 
 # Storage Information
@@ -168,8 +172,8 @@ done
 printf "\n"
 EOF
 
-  # Create network information script (04-network)
-  cat > "${MOTD_DIR}/04-network" << 'EOF'
+	# Create network information script (04-network)
+	cat >"${MOTD_DIR}/04-network" <<'EOF'
 #!/bin/bash
 
 # Network Information
@@ -186,8 +190,8 @@ fi
 printf "\n"
 EOF
 
-  # Create services status script (06-services)
-  cat > "${MOTD_DIR}/06-services" << 'EOF'
+	# Create services status script (06-services)
+	cat >"${MOTD_DIR}/06-services" <<'EOF'
 #!/bin/bash
 
 # Services Status
@@ -207,10 +211,10 @@ done
 printf "\n"
 EOF
 
-  # Create footer with helpful information (99-footer) based on banner type
-  case "${BANNER_TYPE}" in
-    ubuntu)
-      cat > "${MOTD_DIR}/99-footer" << 'EOF'
+	# Create footer with helpful information (99-footer) based on banner type
+	case "${BANNER_TYPE}" in
+	ubuntu)
+		cat >"${MOTD_DIR}/99-footer" <<'EOF'
 #!/bin/sh
 
 cat << 'FOOTER'
@@ -231,10 +235,10 @@ FOOTER
 printf "Current time:   $(date)\n"
 printf "Documentation:  https://ubuntu.com/server/docs\n\n"
 EOF
-      ;;
+		;;
 
-    vyos)
-      cat > "${MOTD_DIR}/99-footer" << 'EOF'
+	vyos)
+		cat >"${MOTD_DIR}/99-footer" <<'EOF'
 #!/bin/sh
 
 cat << 'FOOTER'
@@ -256,10 +260,10 @@ FOOTER
 printf "Current time:   $(date)\n"
 printf "Documentation:  https://docs.vyos.io/\n\n"
 EOF
-      ;;
+		;;
 
-    maas)
-      cat > "${MOTD_DIR}/99-footer" << 'EOF'
+	maas)
+		cat >"${MOTD_DIR}/99-footer" <<'EOF'
 #!/bin/sh
 
 cat << 'FOOTER'
@@ -281,10 +285,10 @@ FOOTER
 printf "Current time:   $(date)\n"
 printf "Documentation:  https://maas.io/docs\n\n"
 EOF
-      ;;
+		;;
 
-    kcm)
-      cat > "${MOTD_DIR}/99-footer" << 'EOF'
+	kcm)
+		cat >"${MOTD_DIR}/99-footer" <<'EOF'
 #!/bin/sh
 
 cat << 'FOOTER'
@@ -307,16 +311,20 @@ FOOTER
 printf "Current time:   $(date)\n"
 printf "Documentation:  https://docs.k0sproject.io/\n\n"
 EOF
-      ;;
-  esac
+		;;
+	*)
+		echo "Unknown banner type: ${BANNER_TYPE}" >&2
+		exit 1
+		;;
+	esac
 
-  # Make all scripts executable
-  chmod +x "${MOTD_DIR}"/*
+	# Make all scripts executable
+	chmod +x "${MOTD_DIR}"/*
 
-  # Update /etc/issue for console login banner based on banner type
-  case "${BANNER_TYPE}" in
-    ubuntu)
-      cat > /etc/issue << 'EOF'
+	# Update /etc/issue for console login banner based on banner type
+	case "${BANNER_TYPE}" in
+	ubuntu)
+		cat >/etc/issue <<'EOF'
 Ubuntu System \n \l
 
 ================================================================================
@@ -325,10 +333,10 @@ For more information, see the documentation or contact your system administrator
 ================================================================================
 
 EOF
-      ;;
+		;;
 
-    vyos)
-      cat > /etc/issue << 'EOF'
+	vyos)
+		cat >/etc/issue <<'EOF'
 VyOS Gateway \n \l
 
 ================================================================================
@@ -337,10 +345,10 @@ Configure with 'configure' command after login.
 ================================================================================
 
 EOF
-      ;;
+		;;
 
-    maas)
-      cat > /etc/issue << 'EOF'
+	maas)
+		cat >/etc/issue <<'EOF'
 MAAS \n \l
 
 ================================================================================
@@ -349,10 +357,10 @@ Web Interface: http://localhost:5240/
 ================================================================================
 
 EOF
-      ;;
+		;;
 
-    kcm)
-      cat > /etc/issue << 'EOF'
+	kcm)
+		cat >/etc/issue <<'EOF'
 KCM \n \l
 
 ================================================================================
@@ -361,13 +369,17 @@ Use 'kubectl' commands to manage the cluster.
 ================================================================================
 
 EOF
-      ;;
-  esac
+		;;
+	*)
+		echo "Unknown banner type: ${BANNER_TYPE}" >&2
+		exit 1
+		;;
+	esac
 
-  # Update /etc/issue.net for SSH banner based on banner type
-  case "${BANNER_TYPE}" in
-    ubuntu)
-      cat > /etc/issue.net << 'EOF'
+	# Update /etc/issue.net for SSH banner based on banner type
+	case "${BANNER_TYPE}" in
+	ubuntu)
+		cat >/etc/issue.net <<'EOF'
 ================================================================================
 Ubuntu System
 
@@ -377,10 +389,10 @@ Unauthorized access is prohibited.
 For more information, contact your system administrator.
 ================================================================================
 EOF
-      ;;
+		;;
 
-    vyos)
-      cat > /etc/issue.net << 'EOF'
+	vyos)
+		cat >/etc/issue.net <<'EOF'
 ================================================================================
 VyOS Gateway
 
@@ -390,10 +402,10 @@ Unauthorized access is prohibited.
 Configure with 'configure' command after login.
 ================================================================================
 EOF
-      ;;
+		;;
 
-    maas)
-      cat > /etc/issue.net << 'EOF'
+	maas)
+		cat >/etc/issue.net <<'EOF'
 ================================================================================
 MAAS
 
@@ -403,10 +415,10 @@ Unauthorized access is prohibited.
 Web Interface: http://localhost:5240/
 ================================================================================
 EOF
-      ;;
+		;;
 
-    kcm)
-      cat > /etc/issue.net << 'EOF'
+	kcm)
+		cat >/etc/issue.net <<'EOF'
 ================================================================================
 KCM
 
@@ -416,57 +428,61 @@ Unauthorized access is prohibited.
 Use 'kubectl' commands to manage the cluster.
 ================================================================================
 EOF
-      ;;
-  esac
+		;;
+	*)
+		echo "Unknown banner type: ${BANNER_TYPE}" >&2
+		exit 1
+		;;
+	esac
 
-  echo "✅ MOTD configuration completed successfully with ${BANNER_TYPE} banner!"
-  echo "📄 The following files have been configured:"
-  echo "   - ${MOTD_DIR}/00-header (Custom ${BANNER_TYPE} banner)"
-  echo "   - ${MOTD_DIR}/01-sysinfo (System information)"
-  echo "   - ${MOTD_DIR}/02-hardware (Hardware details)"
-  echo "   - ${MOTD_DIR}/03-storage (Storage information)"
-  echo "   - ${MOTD_DIR}/04-network (Network interfaces)"
-  echo "   - ${MOTD_DIR}/06-services (Service status)"
-  echo "   - ${MOTD_DIR}/99-footer (${BANNER_TYPE}-specific commands and tips)"
-  echo "   - /etc/issue (Console login banner)"
-  echo "   - /etc/issue.net (SSH login banner)"
-  echo ""
-  echo "🔄 To test the MOTD, run: sudo run-parts /etc/update-motd.d/"
-  echo ""
-  echo "💡 Usage: $0 [banner_type]"
-  echo "   Available banner types: ubuntu (default), vyos, maas, kcm"
-  echo ""
+	echo "✅ MOTD configuration completed successfully with ${BANNER_TYPE} banner!"
+	echo "📄 The following files have been configured:"
+	echo "   - ${MOTD_DIR}/00-header (Custom ${BANNER_TYPE} banner)"
+	echo "   - ${MOTD_DIR}/01-sysinfo (System information)"
+	echo "   - ${MOTD_DIR}/02-hardware (Hardware details)"
+	echo "   - ${MOTD_DIR}/03-storage (Storage information)"
+	echo "   - ${MOTD_DIR}/04-network (Network interfaces)"
+	echo "   - ${MOTD_DIR}/06-services (Service status)"
+	echo "   - ${MOTD_DIR}/99-footer (${BANNER_TYPE}-specific commands and tips)"
+	echo "   - /etc/issue (Console login banner)"
+	echo "   - /etc/issue.net (SSH login banner)"
+	echo ""
+	echo "🔄 To test the MOTD, run: sudo run-parts /etc/update-motd.d/"
+	echo ""
+	echo "💡 Usage: $0 [banner_type]"
+	echo "   Available banner types: ubuntu (default), vyos, maas, kcm"
+	echo ""
 }
 
 # Show usage function
 show_usage() {
-  echo "Usage: $0 [BANNER_TYPE]"
-  echo ""
-  echo "Configure MOTD (Message of the Day) with different banner types"
-  echo ""
-  echo "Banner Types:"
-  echo "  ubuntu    Default Ubuntu system banner"
-  echo "  vyos      VyOS Gateway - Network Operating System"
-  echo "  maas      MAAS - Metal as a Service"
-  echo "  kcm       KCM - Kubernetes Cluster Manager"
-  echo ""
-  echo "Examples:"
-  echo "  $0                # Use default ubuntu banner"
-  echo "  $0 ubuntu         # Ubuntu system"
-  echo "  $0 vyos           # VyOS gateway"
-  echo "  $0 maas           # MAAS appliance"
-  echo "  $0 kcm            # Kubernetes cluster manager"
-  echo ""
+	echo "Usage: $0 [BANNER_TYPE]"
+	echo ""
+	echo "Configure MOTD (Message of the Day) with different banner types"
+	echo ""
+	echo "Banner Types:"
+	echo "  ubuntu    Default Ubuntu system banner"
+	echo "  vyos      VyOS Gateway - Network Operating System"
+	echo "  maas      MAAS - Metal as a Service"
+	echo "  kcm       KCM - Kubernetes Cluster Manager"
+	echo ""
+	echo "Examples:"
+	echo "  $0                # Use default ubuntu banner"
+	echo "  $0 ubuntu         # Ubuntu system"
+	echo "  $0 vyos           # VyOS gateway"
+	echo "  $0 maas           # MAAS appliance"
+	echo "  $0 kcm            # Kubernetes cluster manager"
+	echo ""
 }
 
 # If script is run directly (not sourced), call the function
-if [[ "${BASH_SOURCE[0]}" = "${0}" ]]; then
-  case "$1" in
-    --help|-h)
-      show_usage
-      ;;
-    *)
-      setup_motd "$@"
-      ;;
-  esac
+if [[ ${BASH_SOURCE[0]} == "${0}" ]]; then
+	case "$1" in
+	--help | -h)
+		show_usage
+		;;
+	*)
+		setup_motd "$@"
+		;;
+	esac
 fi

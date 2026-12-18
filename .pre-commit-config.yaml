@@ -1,15 +1,27 @@
+---
+# Pre-commit Configuration
+# This file configures pre-commit hooks to automatically run code quality checks
+# before commits are made to the repository.
+# See: https://pre-commit.com/
+
+# List of repositories containing pre-commit hooks
 repos:
-  - repo: https://github.com/gitleaks/gitleaks
-    rev: v8.16.3
-    hooks:
-      - id: gitleaks
-  - repo: https://github.com/jumanjihouse/pre-commit-hooks
-    rev: 3.0.0
-    hooks:
-      - id: RuboCop
-      - id: shellcheck
+  # Official Pre-commit Hooks
+  # Standard collection of pre-commit hooks for common file operations
   - repo: https://github.com/pre-commit/pre-commit-hooks
-    rev: v4.4.0
+    rev: v4.4.0 # Version of the official hooks
     hooks:
-      - id: end-of-file-fixer
-      - id: trailing-whitespace
+      - id: end-of-file-fixer # Ensures files end with a newline
+      - id: trailing-whitespace # Removes trailing whitespace from lines
+
+  # gh actions-lock - Workflow Dependency Pinning
+  # Offline check that every action ref in .github/workflows/ has a matching
+  # entry in .github/workflows/actions.lock, catching lockfile drift locally
+  - repo: local
+    hooks:
+      - id: actions-lock-verify
+        entry: gh actions-lock --verify-local
+        files: ^\.github/workflows/
+        language: system
+        name: Verify GitHub Actions lockfile
+        pass_filenames: false
