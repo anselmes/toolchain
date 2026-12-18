@@ -103,20 +103,35 @@ def default_tag(required: bool = False) -> str:
     return re.sub(r"-(\d+)-g", r"+\1.g", described) if described else "main"
 
 
+def sanitize_source(url: str) -> str:
+    """Turn a git remote into an HTTPS URL that carries no credentials.
+
+    scp-style (``git@host:org/repo``) and ``ssh://`` remotes become ``https://host/...``. An SSH
+    port is dropped, since it says nothing about the web port; an ``http(s)`` port is kept.
+    """
+    url = url.strip()
+    scp = re.fullmatch(r"(?:[^@/]+@)?([^:/]+):(?!\d+/)(.+)", url)
+    if scp and "://" not in url:
+        return re.sub(r"\.git$", "", f"https://{scp.group(1)}/{scp.group(2)}")
+    parts = urlsplit(url)
+    host = parts.hostname or ""
+    if not host:
+        return re.sub(r"\.git$", "", url)
+    web = parts.scheme in ("http", "https")
+    netloc = f"{host}:{parts.port}" if web and parts.port else host
+    cleaned = urlunsplit(("https", netloc, parts.path, "", ""))
+    if parts.scheme == "http":
+        cleaned = urlunsplit(("http", netloc, parts.path, "", ""))
+    return re.sub(r"\.git$", "", cleaned)
+
+
 def default_source() -> str:
     """HTTPS URL of the ``origin`` remote without credentials, or ``""`` outside a repository."""
     result = run(["git", "remote", "get-url", "origin"], capture=True, check=False)
     url = result.stdout.strip()
     if result.returncode != 0 or not url:
         return ""
-    ssh = re.fullmatch(r"git@([^:]+):(.+?)(?:\.git)?", url)
-    if ssh:
-        return f"https://{ssh.group(1)}/{ssh.group(2)}"
-    parts = urlsplit(url)
-    host = parts.hostname or ""
-    netloc = f"{host}:{parts.port}" if parts.port else host
-    cleaned = urlunsplit((parts.scheme, netloc, parts.path, "", "")) if host else url
-    return re.sub(r"\.git$", "", cleaned)
+    return sanitize_source(url)
 
 
 def image_reference(repository: str, name: str) -> str:
@@ -274,7 +289,8 @@ def cli(argv: Sequence[str] | None) -> int:
         raise ToolError(
             "repository is required to push: pass --repository, set TOOLCHAIN_CONTAINER_REPOSITORY, or add it to --config"
         )
-    source = settings.get("source", args.source, default=None) or default_source()
+    explicit = settings.get("source", args.source, default=None)
+    source = sanitize_source(explicit) if explicit else default_source()
     licenses = settings.get("licenses", args.licenses, default=DEFAULT_LICENSES)
     platforms = args.platform or settings.get(
         "platforms", default=DEFAULT_PLATFORMS, cast=to_list

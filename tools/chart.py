@@ -68,7 +68,12 @@ def discover_groups(root: Path = Path()) -> dict[str, dict]:
 
 def push_and_reference(package: Path, target: str) -> str:
     """Push ``package``; return the immutable ``<registry path>/<chart>@<digest>`` helm reports."""
-    result = run(["helm", "push", package, target], capture=True)
+    result = run(["helm", "push", package, target], capture=True, check=False)
+    if result.returncode != 0:
+        raise ToolError(
+            f"helm push of {package} to {target} failed: "
+            f"{(result.stderr or result.stdout or '').strip() or 'no output'}"
+        )
     pushed, digest = _PUSHED.search(result.stdout), _DIGEST.search(result.stdout)
     if pushed is None or digest is None:
         raise ToolError(

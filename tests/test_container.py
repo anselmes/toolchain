@@ -115,6 +115,16 @@ class ContainerTests(unittest.TestCase):
                 container.default_source(), "https://git.example.com:8443/o/r"
             )
 
+    def test_any_source_is_made_credential_free_and_https(self) -> None:
+        for given, expected in [
+            ("https://u:tok@h.example/o/r.git", "https://h.example/o/r"),
+            ("ssh://git@h.example:2222/o/r.git", "https://h.example/o/r"),
+            ("git@h.example:o/r.git", "https://h.example/o/r"),
+            ("http://h.example:8080/o/r", "http://h.example:8080/o/r"),
+        ]:
+            with self.subTest(given=given):
+                self.assertEqual(container.sanitize_source(given), expected)
+
     def test_git_failure_blocks_a_push_but_only_warns_locally(self) -> None:
         failed = mock.Mock(
             stdout="", stderr="fatal: not a git repository", returncode=128
@@ -162,6 +172,13 @@ class CliTests(unittest.TestCase):
         self.assertIn("--push", build)
         self.assertIn("--metadata-file", build)
         self.assertEqual(sign, ["cosign", "sign", "--yes", "r/o/web@sha256:dd"])
+
+    def test_an_explicit_source_never_publishes_credentials(self) -> None:
+        run = mock.Mock()
+        self.run_cli(["--source", "https://user:token@h.example/o/r.git"], run)
+        label = "org.opencontainers.image.source=https://h.example/o/r"
+        self.assertIn(label, run.call_args_list[0].args[0])
+        self.assertNotIn("token", " ".join(run.call_args_list[0].args[0]))
 
     def test_no_sign_skips_cosign(self) -> None:
         run = mock.Mock()

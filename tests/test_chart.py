@@ -70,12 +70,16 @@ class DiscoverGroupsTests(unittest.TestCase):
 class PushTests(unittest.TestCase):
     def test_reference_is_pinned_to_the_digest(self) -> None:
         out = "Pushed: r/charts/web:1.2.3\nDigest: sha256:" + "a" * 64 + "\n"
-        with mock.patch("tools.chart.run", return_value=mock.Mock(stdout=out)):
+        with mock.patch(
+            "tools.chart.run", return_value=mock.Mock(stdout=out, returncode=0)
+        ):
             self.assertEqual(
                 chart.push_and_reference(Path("web-1.2.3.tgz"), "oci://r/charts"),
                 "r/charts/web@sha256:" + "a" * 64,
             )
-        with mock.patch("tools.chart.run", return_value=mock.Mock(stdout="")):
+        with mock.patch(
+            "tools.chart.run", return_value=mock.Mock(stdout="", returncode=0)
+        ):
             with self.assertRaises(ToolError):
                 chart.push_and_reference(Path("x.tgz"), "oci://r")
 
@@ -83,15 +87,28 @@ class PushTests(unittest.TestCase):
         out = (
             "Pushed: localhost:5000/charts/web:1.0.0\nDigest: sha256:" + "b" * 64 + "\n"
         )
-        with mock.patch("tools.chart.run", return_value=mock.Mock(stdout=out)):
+        with mock.patch(
+            "tools.chart.run", return_value=mock.Mock(stdout=out, returncode=0)
+        ):
             self.assertEqual(
                 chart.push_and_reference(Path("w.tgz"), "oci://localhost:5000/charts"),
                 "localhost:5000/charts/web@sha256:" + "b" * 64,
             )
-        with mock.patch("tools.chart.run", return_value=mock.Mock(stdout="odd output")):
+        with mock.patch(
+            "tools.chart.run", return_value=mock.Mock(stdout="odd output", returncode=0)
+        ):
             with self.assertRaises(ToolError) as ctx:
                 chart.push_and_reference(Path("x.tgz"), "oci://r")
         self.assertIn("odd output", str(ctx.exception))
+
+    def test_a_failed_push_reports_helms_own_error(self) -> None:
+        failed = mock.Mock(
+            stdout="", stderr="Error: denied: requested access", returncode=1
+        )
+        with mock.patch("tools.chart.run", return_value=failed):
+            with self.assertRaises(ToolError) as ctx:
+                chart.push_and_reference(Path("x.tgz"), "oci://r")
+        self.assertIn("denied: requested access", str(ctx.exception))
 
 
 class CliTests(unittest.TestCase):
