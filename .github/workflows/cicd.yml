@@ -41,6 +41,10 @@ jobs:
         env:
           DEFAULT_BRANCH: main
           GITHUB_TOKEN: ${{ github.token }}
+          # Inside the super-linter container the Trivy database download is refused (connection
+          # refused to both mirror.gcr.io and ghcr.io); the separate trivy job below scans the
+          # repository and has network access. Only ever set VALIDATE_* variables to false here.
+          VALIDATE_TRIVY: "false"
           # The two extensionless Python scripts are replaced by tools/*.py in the top layer of
           # this stack; they predate the repository's Python lint rules and are not worth
           # reformatting before they go.
