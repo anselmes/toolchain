@@ -112,7 +112,7 @@ class Settings:
         key: str,
         flag: T | None = None,
         default: Any = _MISSING,
-        cast: Callable[[Any], T] = str,
+        cast: Callable[[Any], T] = str,  # type: ignore[assignment]  # str is the T == str case
     ) -> T:
         """Resolve ``key``; raise ``ToolError`` when unset everywhere and no default exists.
 

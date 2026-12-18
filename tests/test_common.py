@@ -49,10 +49,10 @@ class SettingsTests(unittest.TestCase):
         self.assertEqual(load_config(None), {})
         with tempfile.TemporaryDirectory() as tmp:
             good = Path(tmp, "c.json")
-            good.write_text(json.dumps({"a": 1}))
+            good.write_text(json.dumps({"a": 1}), encoding="utf-8")
             self.assertEqual(load_config(good), {"a": 1})
             bad = Path(tmp, "c.yaml")
-            bad.write_text("a: 1\n")
+            bad.write_text("a: 1\n", encoding="utf-8")
             with self.assertRaises(ToolError):
                 load_config(bad)
             with self.assertRaises(ToolError):
