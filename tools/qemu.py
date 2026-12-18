@@ -2,7 +2,7 @@
 # Copyright (c) 2026 Schubert Anselme <schubert@anselm.es>
 """Launch a QEMU virtual machine (x86_64, arm64 or riscv64) with optional swtpm TPM.
 
-Arguments QEMU should receive that this tool does not know can follow ``--``.
+Arguments for QEMU itself go after ``--`` (for example ``qemu disk.img -- -vnc :1``).
 """
 
 import argparse
@@ -10,6 +10,7 @@ import logging
 import platform
 import shutil
 import subprocess  # nosec B404 - argument lists only, never a shell
+import sys
 import tempfile
 import time
 import uuid
@@ -19,7 +20,6 @@ from pathlib import Path
 from tools.common import (
     Settings,
     ToolError,
-    add_common_arguments,
     configure_logging,
     entrypoint,
     load_config,
@@ -183,8 +183,14 @@ class Tpm:
 
 
 def parse_args(argv: Sequence[str] | None) -> tuple[argparse.Namespace, list[str]]:
-    parser = argparse.ArgumentParser(prog="qemu", description=__doc__.split("\n\n")[0])
-    add_common_arguments(parser)
+    # No short options and no abbreviations: QEMU's single-dash flags (-vnc) must never be parsed here.
+    parser = argparse.ArgumentParser(
+        prog="qemu", description=__doc__.split("\n\n")[0], allow_abbrev=False
+    )
+    parser.add_argument(
+        "--config", type=Path, metavar="FILE", help="JSON configuration file"
+    )
+    parser.add_argument("--verbose", action="store_true", help="debug logging")
     parser.add_argument("disk", nargs="?", type=Path, help="raw disk image")
     group = parser.add_mutually_exclusive_group()
     group.add_argument(
@@ -229,12 +235,16 @@ def parse_args(argv: Sequence[str] | None) -> tuple[argparse.Namespace, list[str
         default=None,
         help="disable TPM emulation",
     )
-    return parser.parse_known_args(argv)
+    own = list(sys.argv[1:] if argv is None else argv)
+    passthrough: list[str] = []
+    if "--" in own:
+        split = own.index("--")
+        own, passthrough = own[:split], own[split + 1 :]
+    return parser.parse_args(own), passthrough
 
 
 def cli(argv: Sequence[str] | None) -> int:
     args, extra = parse_args(argv)
-    extra = [item for item in extra if item != "--"]
     configure_logging(args.verbose)
     settings = Settings("qemu", load_config(args.config))
     host = host_arch()

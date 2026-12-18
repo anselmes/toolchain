@@ -20,21 +20,24 @@ from tools.common import (
 
 LOG = logging.getLogger("toolchain.genca")
 
-DEFAULT_CONFIG_DIR = "build"
-DEFAULT_OUTPUT_DIR = "deployment/security"
+DEFAULT_CONFIG_DIR = "config"
+DEFAULT_OUTPUT_DIR = "config/pki"
 DEFAULT_PROFILE = "intermediate_ca"
 
 
-def modulus(kind: str, path: Path) -> str:
-    """Public modulus of an x509 certificate or RSA key."""
-    return run(
-        ["openssl", kind, "-noout", "-modulus", "-in", path], capture=True
-    ).stdout.strip()
+def public_key(kind: str, path: Path) -> str:
+    """PEM public key of a certificate (``x509``) or private key (``pkey``); works for RSA and ECDSA."""
+    command = (
+        ["openssl", "x509", "-noout", "-pubkey", "-in", path]
+        if kind == "x509"
+        else ["openssl", "pkey", "-pubout", "-in", path]
+    )
+    return run(command, capture=True).stdout.strip()
 
 
 def check_pair(cert: Path, key: Path) -> None:
     """Raise unless ``key`` is the private key of ``cert``."""
-    if modulus("x509", cert) != modulus("rsa", key):
+    if public_key("x509", cert) != public_key("pkey", key):
         raise ToolError(f"private key {key} does not match certificate {cert}")
     LOG.info("%s matches %s", cert, key)
 

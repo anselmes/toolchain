@@ -42,6 +42,19 @@ class QemuTests(unittest.TestCase):
         self.assertIn("loader,addr=0x80200000,file=u.itb", rv)
 
 
+class QemuArgsTests(unittest.TestCase):
+    def test_passthrough_after_double_dash(self) -> None:
+        args, extra = qemu.parse_args(["d.img", "--arm64", "--", "-vnc", ":1"])
+        self.assertEqual(
+            (str(args.disk), args.arch, extra), ("d.img", "arm64", ["-vnc", ":1"])
+        )
+        self.assertFalse(args.verbose)
+
+    def test_single_dash_flags_are_not_ours(self) -> None:
+        with self.assertRaises(SystemExit):
+            qemu.parse_args(["-vnc", ":1"])
+
+
 class LibvirtTests(unittest.TestCase):
     macs = {"shared": "m1", "local": "m2", "public": "m3", "tcp": "m4"}
     settings = {
