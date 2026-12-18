@@ -106,9 +106,18 @@ def build_command(
     disks = ["--disk", f"size={settings['disk_size']}"]
     for size in opts.add_disk:
         disks += ["--disk", f"size={size}"]
+    seed_iso = settings.get("seed_iso")
+    if seed_iso:
+        if not Path(str(seed_iso)).is_file():
+            raise ToolError(
+                f"seed ISO not found: {seed_iso} (pass a prebuilt NoCloud ISO with volume label cidata)"
+            )
+        # Stays attached on every boot, so an unchanged seed keeps its instance-id.
+        disks += ["--disk", f"path={seed_iso},device=cdrom,bus=scsi,readonly=on"]
     command = [
     "virt-install", f"--virt-type={settings['virt_type']}", f"--name={settings['name']}", f"--osinfo={settings['os_variant']}",
-    "--feature", "gic.version=3", "--memballoon", "model=virtio",     "--watchdog", "model=i6300esb,action=reset", "--channel", "target.name=org.libguestfs.channel.0",
+    "--feature", "gic.version=3", "--memballoon", "model=virtio",
+    "--watchdog", "model=i6300esb,action=reset", "--channel", "target.name=org.libguestfs.channel.0",
     "--channel", "target.name=org.qemu.guest_agent.0", "--boot", "hd,menu=on", "--cpu", "host-passthrough",
     f"--vcpus={settings['cpu_count']}", f"--memory={settings['mem_size']}", *disks,
     f"--graphics={settings['graphics']}", "--network", "none",
@@ -126,19 +135,8 @@ def build_command(
     command.append(
         f"--qemu-commandline=-M highmem=on {qemu_networks(opts.local, opts.public, macs)}"
     )
-    cloud = [
-        f"{key}={value}"
-        for key, value in (
-            ("meta-data", opts.meta_data),
-            ("user-data", opts.user_data),
-            ("network-config", opts.net_config),
-        )
-        if value
-    ]
-    if cloud:
-        command += ["--cloud-init", ",".join(cloud)]
-    # --dry-run stops virt-install creating storage; cloud-init emits two domains, the second is final.
-    command += ["--dry-run", "--print-xml"] + (["2"] if cloud else [])
+    # --dry-run stops virt-install creating storage.
+    command += ["--dry-run", "--print-xml"]
     return command
 
 
@@ -181,9 +179,11 @@ def parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
     parser.add_argument(
         "--tcp-address", help=f"TCP address (default {DEFAULT_TCP_ADDRESS})"
     )
-    parser.add_argument("--meta-data", type=Path)
-    parser.add_argument("--user-data", type=Path)
-    parser.add_argument("--net-config", type=Path)
+    parser.add_argument(
+        "--seed-iso",
+        type=Path,
+        help="prebuilt cloud-init (NoCloud, label cidata) ISO to attach; no default",
+    )
     parser.add_argument(
         "-g", "--graphics", help=f"graphics type (default {DEFAULT_GRAPHICS})"
     )
@@ -222,6 +222,7 @@ def cli(argv: Sequence[str] | None) -> int:
         "graphics": s.get("graphics", opts.graphics, default=DEFAULT_GRAPHICS),
         "virt_type": s.get("virt_type", opts.virt_type, default=DEFAULT_VIRT_TYPE),
         "os_variant": s.get("os_variant", opts.os_variant, default=DEFAULT_OS_VARIANT),
+        "seed_iso": s.get("seed_iso", opts.seed_iso, default=None),
         "tcp_address": s.get(
             "tcp_address", opts.tcp_address, default=DEFAULT_TCP_ADDRESS
         ),

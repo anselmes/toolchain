@@ -2,6 +2,7 @@
 # Copyright (c) 2026 Schubert Anselme <schubert@anselm.es>
 
 import argparse
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -116,9 +117,6 @@ class LibvirtTests(unittest.TestCase):
             public=False,
             tcp=None,
             tcp_port=None,
-            meta_data=None,
-            user_data=None,
-            net_config=None,
             print=None,
             cdrom=None,
             no_tpm=False,
@@ -134,12 +132,29 @@ class LibvirtTests(unittest.TestCase):
         with self.assertRaises(ToolError):
             libvirt.build_command(self.opts(tcp="client"), self.settings, self.macs)
 
-    def test_print_with_cloud_init(self) -> None:
-        cmd = libvirt.build_command(
-            self.opts(print="", user_data=Path("u.yaml")), self.settings, self.macs
-        )
-        self.assertEqual(cmd[-3:], ["--dry-run", "--print-xml", "2"])
-        self.assertIn("user-data=u.yaml", cmd)
+    def test_print_xml_is_always_a_dry_run(self) -> None:
+        cmd = libvirt.build_command(self.opts(print=""), self.settings, self.macs)
+        self.assertEqual(cmd[-2:], ["--dry-run", "--print-xml"])
+
+    def test_seed_iso_is_a_readonly_scsi_cdrom_after_data_disks(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            iso = Path(tmp, "seed.iso")
+            iso.write_text("")
+            settings = {**self.settings, "seed_iso": str(iso)}
+            cmd = libvirt.build_command(self.opts(add_disk=[128]), settings, self.macs)
+        disks = [cmd[i + 1] for i, part in enumerate(cmd) if part == "--disk"]
+        self.assertEqual(disks[:2], ["size=64", "size=128"])
+        self.assertEqual(disks[2], f"path={iso},device=cdrom,bus=scsi,readonly=on")
+        self.assertNotIn("--cloud-init", cmd)
+
+    def test_missing_seed_iso_fails_before_anything_runs(self) -> None:
+        settings = {**self.settings, "seed_iso": "/nonexistent/seed.iso"}
+        with self.assertRaises(ToolError):
+            libvirt.build_command(self.opts(), settings, self.macs)
+
+    def test_no_seed_means_no_cdrom(self) -> None:
+        cmd = libvirt.build_command(self.opts(), self.settings, self.macs)
+        self.assertFalse(any("device=cdrom" in part for part in cmd))
 
     def test_tpm_override_is_added_once(self) -> None:
         xml = '<domain type="hvf"><devices/></domain>'
