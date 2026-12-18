@@ -33,6 +33,11 @@ class QemuTests(unittest.TestCase):
         with self.assertRaises(ToolError):
             qemu.network_args(["shared", "bogus"])
 
+    def test_a_bridge_interface_cannot_inject_netdev_options(self) -> None:
+        for bad in ("en0,helper=x", "en0 -device y", "-x"):
+            with self.subTest(bridge_if=bad), self.assertRaises(ToolError):
+                qemu.network_args(["bridge"], bad)
+
     def test_bridge_needs_a_host_interface(self) -> None:
         with self.assertRaises(ToolError):
             qemu.network_args(["bridge"])

@@ -20,6 +20,7 @@ from tools.common import (
     Settings,
     ToolError,
     add_common_arguments,
+    check_interface_name,
     configure_logging,
     entrypoint,
     load_config,
@@ -116,8 +117,7 @@ def qemu_networks(
                 "bridged networking needs a host interface: pass --bridge-if (for example en0)"
             )
         # The value lands in a single --qemu-commandline string: no spaces or option separators.
-        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", bridge_if):
-            raise ToolError(f"--bridge-if must be an interface name, not {bridge_if!r}")
+        check_interface_name(bridge_if)
     return " ".join(
         f"-netdev {backend},id={ident}"
         f"{f',ifname={bridge_if}' if backend == 'vmnet-bridged' else ''} "

@@ -22,12 +22,14 @@ from pathlib import Path
 from tools.common import (
     Settings,
     ToolError,
+    check_interface_name,
     configure_logging,
     entrypoint,
     load_config,
     require_commands,
     run,
     to_bool,
+    to_list,
 )
 
 LOG = logging.getLogger("toolchain.qemu")
@@ -109,7 +111,8 @@ def network_args(types: Sequence[str], bridge_if: str = "") -> list[str]:
                 raise ToolError(
                     "bridge networking needs a host interface: pass --bridge-if (for example en0)"
                 )
-            backend = f"{backend},ifname={bridge_if}"
+            # The value lands in a comma-separated -netdev option: refuse separators and options.
+            backend = f"{backend},ifname={check_interface_name(bridge_if)}"
         args += [
             "-device",
             f"virtio-net-pci,netdev=net{index}",
@@ -400,11 +403,7 @@ def cli(argv: Sequence[str] | None) -> int:
     memory = settings.get("memory", args.memory, default=DEFAULT_MEMORY_MB, cast=int)
     use_tpm = settings.get("tpm", args.tpm, default=True, cast=to_bool)
     nographic = settings.get("nographic", args.nographic, default=False, cast=to_bool)
-    nets = args.net or settings.get(
-        "net",
-        default=[],
-        cast=lambda v: v if isinstance(v, list) else str(v).split(","),
-    )
+    nets = args.net or settings.get("net", default=[], cast=to_list)
     bridge_if = settings.get("bridge_if", args.bridge_if, default="")
     wanted_accel = {"macos": "hvf", "linux": "kvm"}.get(host_os(), "tcg")
     accel = settings.get("accel", args.accel, default="") or default_accel(
