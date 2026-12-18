@@ -179,7 +179,12 @@ def cli(argv: Sequence[str] | None) -> int:
         if not exists(name):
             LOG.warning("No sandbox container to clean up")
         else:
-            run(["docker", "container", "stop", name], capture=True)
+            if is_running(name):
+                run(["docker", "container", "stop", name], capture=True)
+            # The container is started with --rm, so stopping removes it; a stopped
+            # leftover (for example from a crashed daemon) still has to be removed.
+            if exists(name):
+                run(["docker", "container", "rm", name], capture=True)
             LOG.info("Sandbox cleaned up")
     return 0
 

@@ -33,7 +33,6 @@ DEFAULT_CPUS = 2
 DEFAULT_MEMORY_MB = 8192
 DEFAULT_DISK_GB = 64
 DEFAULT_GRAPHICS = "none"
-DEFAULT_VIRT_TYPE = "hvf"
 DEFAULT_OS_VARIANT = "ubuntu24.04"
 DEFAULT_TCP_ADDRESS = "127.0.0.1"
 MAC_PREFIX = "52:54:00"  # the QEMU/libvirt prefix; locally administered, unicast
@@ -54,6 +53,11 @@ def generate_mac(rng: random.Random | None = None) -> str:
 def is_macos() -> bool:
     """vmnet is Apple's framework, so only macOS can use it."""
     return sys.platform == "darwin"
+
+
+def default_virt_type() -> str:
+    """``hvf`` on macOS, ``kvm`` elsewhere."""
+    return "hvf" if sys.platform == "darwin" else "kvm"
 
 
 def default_vmnet() -> str:
@@ -283,13 +287,19 @@ def create_disks(xml: str, sizes_gb: Sequence[int]) -> list[Path]:
             f"the domain has {len(images)} disk(s) but {len(sizes_gb)} size(s) were given"
         )
     created: list[Path] = []
-    for path, size in zip(images, sizes_gb, strict=True):
-        if path.exists():
-            LOG.info("Reusing disk %s", path)
-            continue
-        path.parent.mkdir(parents=True, exist_ok=True)
-        run(["qemu-img", "create", "-f", "qcow2", path, f"{size}G"])
-        created.append(path)
+    try:
+        for path, size in zip(images, sizes_gb, strict=True):
+            if path.exists():
+                LOG.info("Reusing disk %s", path)
+                continue
+            path.parent.mkdir(parents=True, exist_ok=True)
+            run(["qemu-img", "create", "-f", "qcow2", path, f"{size}G"])
+            created.append(path)
+    except (ToolError, OSError):
+        # Do not leave half a set of images behind to block the next attempt.
+        for path in created:
+            path.unlink(missing_ok=True)
+        raise
     return created
 
 
@@ -418,7 +428,8 @@ def parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
         "-g", "--graphics", help=f"graphics type (default {DEFAULT_GRAPHICS})"
     )
     parser.add_argument(
-        "--virt-type", help=f"virt-install --virt-type (default {DEFAULT_VIRT_TYPE})"
+        "--virt-type",
+        help="virt-install --virt-type (default: hvf on macOS, kvm elsewhere)",
     )
     parser.add_argument("--os-variant", help=f"OS info (default {DEFAULT_OS_VARIANT})")
     parser.add_argument("--cdrom", type=Path, help="installer ISO to attach")
@@ -469,9 +480,8 @@ def disks_used_by_others(name: str, images: Sequence[Path]) -> set[Path]:
     others = run(["virsh", "list", "--all", "--name"], capture=True).stdout.split()
     wanted, shared = {str(image) for image in images}, set()
     for other in (domain for domain in others if domain != name):
-        listing = run(
-            ["virsh", "domblklist", other, "--details"], capture=True, check=False
-        ).stdout
+        # Fail closed: when another domain cannot be inspected, its disks might be shared.
+        listing = run(["virsh", "domblklist", other, "--details"], capture=True).stdout
         for line in listing.splitlines()[2:]:
             fields = line.split(None, 3)
             if len(fields) == 4 and fields[3].strip() in wanted:
@@ -541,7 +551,7 @@ def cli(argv: Sequence[str] | None) -> int:
             "disk_size", opts.disk_size, default=DEFAULT_DISK_GB, cast=int
         ),
         "graphics": s.get("graphics", opts.graphics, default=DEFAULT_GRAPHICS),
-        "virt_type": s.get("virt_type", opts.virt_type, default=DEFAULT_VIRT_TYPE),
+        "virt_type": s.get("virt_type", opts.virt_type, default=default_virt_type()),
         "os_variant": s.get("os_variant", opts.os_variant, default=DEFAULT_OS_VARIANT),
         "vmnet": s.get("vmnet", opts.vmnet, default=default_vmnet()),
         "bridge_if": s.get("bridge_if", opts.bridge_if, default=""),

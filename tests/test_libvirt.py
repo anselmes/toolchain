@@ -371,6 +371,45 @@ class FakeVirsh:
         return [call[1] for call in self.calls]
 
 
+class SafetyTests(unittest.TestCase):
+    def test_disk_creation_failure_removes_the_images_already_made(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            first, second = Path(tmp, "a.qcow2"), Path(tmp, "b.qcow2")
+            xml = (
+                "<domain><devices>"
+                f'<disk device="disk"><source file="{first}"/></disk>'
+                f'<disk device="disk"><source file="{second}"/></disk>'
+                "</devices></domain>"
+            )
+
+            def fake_run(command: list, **_: object) -> mock.Mock:
+                if Path(command[4]) == second:
+                    raise ToolError("qemu-img failed")
+                Path(command[4]).touch()
+                return mock.Mock()
+
+            with mock.patch.object(libvirt, "run", fake_run):
+                with self.assertRaises(ToolError):
+                    libvirt.create_disks(xml, [1, 1])
+            self.assertFalse(first.exists())
+
+    def test_an_uninspectable_domain_stops_the_disk_deletion(self) -> None:
+        def fake_run(command: list, **_: object) -> mock.Mock:
+            if command[1] == "list":
+                return mock.Mock(stdout="vm0\nother\n")
+            raise ToolError("virsh domblklist failed")
+
+        with mock.patch.object(libvirt, "run", fake_run):
+            with self.assertRaises(ToolError):
+                libvirt.disks_used_by_others("vm0", [Path("/v/a.qcow2")])
+
+    def test_the_default_virt_type_follows_the_host(self) -> None:
+        with mock.patch.object(libvirt.sys, "platform", "darwin"):
+            self.assertEqual(libvirt.default_virt_type(), "hvf")
+        with mock.patch.object(libvirt.sys, "platform", "linux"):
+            self.assertEqual(libvirt.default_virt_type(), "kvm")
+
+
 class DestroyTests(unittest.TestCase):
     def two_disks(self, tmp: str) -> tuple[Path, Path, Path, str]:
         own, shared, iso = (

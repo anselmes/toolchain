@@ -112,11 +112,16 @@ class CliTests(unittest.TestCase):
         self.assertEqual(command[command.index("--user") + 1], "bob")
         self.assertEqual(command[-3:], ["/bin/bash", "-c", "echo hi"])
 
-    def test_cleanup_stops_the_container_and_reports_a_failure(self) -> None:
-        calls = self.run_cli(["--cleanup"], exists=True)
-        self.assertEqual(self.verbs(calls)[-1], "docker container stop")
+    def test_cleanup_stops_a_running_container_and_reports_a_failure(self) -> None:
+        calls = self.run_cli(["--cleanup"], exists=True, running=[True])
+        self.assertIn("docker container stop", self.verbs(calls))
         with self.assertRaises(ToolError):
-            self.run_cli(["--cleanup"], exists=True, fail_on="stop")
+            self.run_cli(["--cleanup"], exists=True, running=[True], fail_on="stop")
+
+    def test_cleanup_removes_a_stopped_container_without_stopping_it(self) -> None:
+        calls = self.run_cli(["--cleanup"], exists=True, running=[False])
+        self.assertNotIn("docker container stop", self.verbs(calls))
+        self.assertEqual(self.verbs(calls)[-1], "docker container rm")
 
     def test_cleanup_of_a_missing_container_only_warns(self) -> None:
         calls = self.run_cli(["--cleanup"], exists=False)
