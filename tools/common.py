@@ -10,6 +10,7 @@ import argparse
 import json
 import logging
 import os
+import re
 import shutil
 import subprocess  # nosec B404 - argument lists only, never a shell
 import sys
@@ -87,6 +88,16 @@ def to_list(value: Any) -> list[str]:
     if not isinstance(value, (list, tuple)):
         raise ToolError(f"not a list: {value!r}")
     return [str(item) for item in value]
+
+
+def check_interface_name(value: str) -> str:
+    """Return ``value`` if it is a single host network interface name (``en0``, ``br-lan``).
+
+    Names end up inside comma- or space-separated option strings, so anything else is refused.
+    """
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", value):
+        raise ToolError(f"expected a network interface name, not {value!r}")
+    return value
 
 
 def _cast_value[T](cast: Callable[[Any], T], value: Any, source: str) -> T:

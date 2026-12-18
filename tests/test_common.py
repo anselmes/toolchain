@@ -12,6 +12,7 @@ from unittest import mock
 from tools.common import (
     Settings,
     ToolError,
+    check_interface_name,
     entrypoint,
     load_config,
     require_commands,
@@ -165,6 +166,17 @@ class RunTests(unittest.TestCase):
         self.assertEqual(
             run([Path(sys.executable), "-c", "print(1)"], capture=True).stdout, "1\n"
         )
+
+
+class InterfaceNameTests(unittest.TestCase):
+    def test_a_single_name_passes(self) -> None:
+        for good in ("en0", "br-lan", "eth0.100", "vmbr_1"):
+            self.assertEqual(check_interface_name(good), good)
+
+    def test_separators_and_options_are_refused(self) -> None:
+        for bad in ("", "en0,id=x", "en0 -device y", "-x", "en 0", "a=b"):
+            with self.subTest(name=bad), self.assertRaises(ToolError):
+                check_interface_name(bad)
 
 
 class EntrypointTests(unittest.TestCase):
