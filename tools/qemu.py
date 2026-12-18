@@ -109,12 +109,15 @@ def common_args(
     tpm_dir: Path | None,
     vm_uuid: str,
     tpm_ppi: bool = True,
+    nographic: bool = False,
 ) -> list[str]:
     """Arguments shared by every architecture.
 
     ``tpm_ppi=False`` drops the TPM's PPI region, which Apple's Hypervisor.framework rejects.
+    ``nographic=True`` opens no window: the guest console and the QEMU monitor share the terminal.
     """
-    args = ["-m", str(memory), "-serial", "mon:stdio"]
+    args = ["-m", str(memory)]
+    args += ["-nographic"] if nographic else ["-serial", "mon:stdio"]
     if tpm_dir is not None:
         device = "tpm-tis" if arch == "x86_64" else "tpm-tis-device"
         args += [
@@ -125,7 +128,8 @@ def common_args(
         ]
         ppi = "" if tpm_ppi or arch == "x86_64" else ",ppi=false"
         args += ["-device", f"{device},tpmdev=tpm0{ppi}"]
-    args += ["-device", "virtio-gpu-pci"]
+    if not nographic:
+        args += ["-device", "virtio-gpu-pci"]
     if disk is not None:
         args += [
             "-device",
@@ -271,6 +275,12 @@ def parse_args(argv: Sequence[str] | None) -> tuple[argparse.Namespace, list[str
         help="network type (repeatable)",
     )
     parser.add_argument(
+        "--nographic",
+        action="store_true",
+        default=None,
+        help="no window: serial console on this terminal (Ctrl-A X quits)",
+    )
+    parser.add_argument(
         "--no-tpm",
         dest="tpm",
         action="store_false",
@@ -307,6 +317,7 @@ def cli(argv: Sequence[str] | None) -> int:
     cpu = settings.get("cpu", args.cpu, default="host" if arch == host else "max")
     memory = settings.get("memory", args.memory, default=DEFAULT_MEMORY_MB, cast=int)
     use_tpm = settings.get("tpm", args.tpm, default=True, cast=to_bool)
+    nographic = settings.get("nographic", args.nographic, default=False, cast=to_bool)
     nets = args.net or settings.get(
         "net",
         default=[],
@@ -336,6 +347,7 @@ def cli(argv: Sequence[str] | None) -> int:
             tpm.directory if tpm else None,
             str(uuid.uuid4()),
             tpm_ppi=accel != "hvf",
+            nographic=nographic,
         )
         command = build_command(arch, bios, cpu, accel, shared, extra, itb)
         LOG.info("Launching %s VM (accel=%s)", arch, accel)

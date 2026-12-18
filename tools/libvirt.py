@@ -5,6 +5,7 @@
 import argparse
 import logging
 import random
+import re
 import sys
 import tempfile
 from collections.abc import Sequence
@@ -70,8 +71,10 @@ def add_tpm_override(xml: str) -> str:
     """Disable the TPM's PPI so the VM starts under hvf; a no-op when already present."""
     if "<qemu:override>" in xml:
         return xml
-    if "xmlns:qemu=" not in xml:
-        xml = xml.replace("<domain ", f'<domain xmlns:qemu="{QEMU_NAMESPACE}" ', 1)
+    # virt-install declares the namespace on <qemu:commandline>, which does not cover a sibling
+    # <qemu:override>, so it must be declared on <domain> itself.
+    if not re.search(r"<domain\b[^>]*\sxmlns:qemu=", xml):
+        xml = xml.replace("<domain", f'<domain xmlns:qemu="{QEMU_NAMESPACE}"', 1)
     return xml.replace("</domain>", TPM_OVERRIDE + "</domain>", 1)
 
 

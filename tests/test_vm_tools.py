@@ -2,6 +2,8 @@
 # Copyright (c) 2026 Schubert Anselme <schubert@anselm.es>
 
 import argparse
+import contextlib
+import io
 import tempfile
 import unittest
 from pathlib import Path
@@ -84,6 +86,24 @@ class QemuFirmwareTests(unittest.TestCase):
         self.assertIn("tpm-tis-device,tpmdev=tpm0", args)
 
 
+class QemuNographicTests(unittest.TestCase):
+    def test_graphics_by_default(self) -> None:
+        args = qemu.common_args("arm64", 512, None, [], None, "u")
+        self.assertIn("virtio-gpu-pci", args)
+        self.assertEqual(args[2:4], ["-serial", "mon:stdio"])
+        self.assertNotIn("-nographic", args)
+
+    def test_nographic_drops_the_gpu_and_the_explicit_serial(self) -> None:
+        args = qemu.common_args("arm64", 512, None, [], None, "u", nographic=True)
+        self.assertIn("-nographic", args)
+        self.assertNotIn("virtio-gpu-pci", args)
+        self.assertNotIn("-serial", args)
+
+    def test_flag_is_parsed(self) -> None:
+        self.assertTrue(qemu.parse_args(["--nographic"])[0].nographic)
+        self.assertIsNone(qemu.parse_args([])[0].nographic)
+
+
 class QemuArgsTests(unittest.TestCase):
     def test_passthrough_after_double_dash(self) -> None:
         args, extra = qemu.parse_args(["d.img", "--arm64", "--", "-vnc", ":1"])
@@ -93,7 +113,10 @@ class QemuArgsTests(unittest.TestCase):
         self.assertFalse(args.verbose)
 
     def test_single_dash_flags_are_not_ours(self) -> None:
-        with self.assertRaises(SystemExit):
+        with (
+            contextlib.redirect_stderr(io.StringIO()),
+            self.assertRaises(SystemExit),
+        ):
             qemu.parse_args(["-vnc", ":1"])
 
 
@@ -164,6 +187,20 @@ class LibvirtTests(unittest.TestCase):
         )
         self.assertIn('name="ppi" type="bool" value="false"', patched)
         self.assertEqual(libvirt.add_tpm_override(patched), patched)
+
+    def test_override_declares_the_namespace_on_domain(self) -> None:
+        # virt-install declares xmlns:qemu only on <qemu:commandline>.
+        xml = (
+            '<domain type="hvf"><devices><disk device="disk"><source file="/v/a"/></disk></devices>'
+            '<qemu:commandline xmlns:qemu="http://libvirt.org/schemas/domain/qemu/1.0">'
+            '<qemu:arg value="-M"/></qemu:commandline></domain>'
+        )
+        patched = libvirt.add_tpm_override(xml)
+        self.assertIn(
+            '<domain xmlns:qemu="http://libvirt.org/schemas/domain/qemu/1.0" type',
+            patched,
+        )
+        self.assertEqual(libvirt.disk_images(patched), [Path("/v/a")])
 
     def test_tpm_flag_and_cdrom(self) -> None:
         cmd = libvirt.build_command(
