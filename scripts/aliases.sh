@@ -24,4 +24,5 @@ alias h="helm"
 alias k="kubectl"
 alias kb="kustomize build --enabled-helm"
 
+# shellcheck disable=SC2139 # resolve the binary once, when the alias is defined
 alias vault="$(command -v bao)"

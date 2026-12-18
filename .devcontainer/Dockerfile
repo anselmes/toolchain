@@ -10,6 +10,7 @@ FROM ${BASE_IMAGE}
 ENV DEBIAN_FRONTEND=noninteractive
 
 # checkov:skip=CKV2_DOCKER_1
+# hadolint ignore=DL3008 # the base image tracks the distribution, so pinned versions go stale
 RUN <<EOF
 #!/bin/bash
 
@@ -41,5 +42,5 @@ EOF
 
 HEALTHCHECK NONE
 
-USER ubuntu
+USER 1000:1000
 CMD ["/bin/bash"]
