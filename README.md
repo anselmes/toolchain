@@ -37,7 +37,7 @@ external programs, which are checked when it starts:
 | `chart`            | `helm`                                     |
 | `container`        | `docker` (buildx), `cosign` (when signing) |
 | `qemu`             | `qemu-system-*`, `swtpm`                   |
-| `libvirt`          | `virt-install`                             |
+| `libvirt`          | `virt-install`, `virsh`, `qemu-img`        |
 | `sandbox`          | `docker`                                   |
 | `genca`            | `cfssl`, `cfssljson`, `openssl`            |
 | `flash-esp`        | `esptool`                                  |
@@ -59,17 +59,17 @@ after creation.
 
 Run a tool with `uv run <tool>`, for example `uv run chart --help`.
 
-| Tool                    | Purpose                                                             |
-| ----------------------- | ------------------------------------------------------------------- |
-| `chart`                 | Lint, package and push Helm charts, with groups declared in JSON    |
-| `container`             | Build multi-architecture images, push them, and sign them by digest |
-| `qemu`                  | Launch an x86_64, arm64 or riscv64 VM with an optional swtpm TPM    |
-| `libvirt`               | Create a libvirt VM, or print its XML, with macOS vmnet networking  |
-| `sandbox`               | Manage a privileged Docker sandbox for development                  |
-| `genca`                 | Create a root and an intermediate CA with cfssl                     |
-| `flash-esp`             | Flash an ESP-IDF build to an ESP32                                  |
-| `git-resign-stack`      | Re-sign every commit of a stacked-branch set and push it            |
-| `chatgpt-export-parser` | Convert a ChatGPT export into categorized Markdown                  |
+| Tool                    | Purpose                                                                |
+| ----------------------- | ---------------------------------------------------------------------- |
+| `chart`                 | Lint, package and push Helm charts, with groups declared in JSON       |
+| `container`             | Build multi-architecture images, push them, and sign them by digest    |
+| `qemu`                  | Launch an x86_64, arm64 or riscv64 VM with an optional swtpm TPM       |
+| `libvirt`               | Define and start a libvirt VM, or print its XML, with vmnet networking |
+| `sandbox`               | Manage a privileged Docker sandbox for development                     |
+| `genca`                 | Create a root and an intermediate CA with cfssl                        |
+| `flash-esp`             | Flash an ESP-IDF build to an ESP32                                     |
+| `git-resign-stack`      | Re-sign every commit of a stacked-branch set and push it               |
+| `chatgpt-export-parser` | Convert a ChatGPT export into categorized Markdown                     |
 
 ### Configuration
 
@@ -86,6 +86,8 @@ the action that needs them. Convert YAML to JSON first with `yq -o=json`. Exampl
 - `chart` and `container` sign what they push with `cosign`, by digest; pass `--no-sign` to skip.
 - `qemu` boots the U-Boot build if present, otherwise the UEFI firmware bundled with QEMU, otherwise
   QEMU's built-in firmware; `--bios none` forces the last.
+- `libvirt` attaches a prebuilt cloud-init (NoCloud, volume label `cidata`) ISO with `--seed-iso`, as a
+  persistent read-only SCSI cdrom. It does not build the ISO, and there is no default path.
 - `sandbox` mounts the current directory unless you pass `--workspace`.
 
 ```bash
