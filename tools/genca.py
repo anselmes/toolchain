@@ -63,6 +63,10 @@ def generate(
     written to ``output_dir``.
     """
     config_dir, output_dir = config_dir.resolve(), output_dir.resolve()
+    if ca == intermediate:
+        raise ToolError(
+            f"the root and intermediate CA need different names, both are {ca!r}"
+        )
     ca = plain_name(ca, "the CA name")
     intermediate = plain_name(intermediate, "the intermediate CA name")
     signing_config = plain_name(signing_config, "the signing config")

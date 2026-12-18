@@ -125,6 +125,15 @@ class PlainNameTests(unittest.TestCase):
                 genca.plain_name(bad, "the CA name")
         self.assertEqual(genca.plain_name("intermediate-ca", "x"), "intermediate-ca")
 
+    def test_the_root_and_intermediate_need_different_names(self) -> None:
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            mock.patch.object(genca, "run") as run,
+        ):
+            with self.assertRaises(ToolError):
+                genca.generate(Path(tmp), Path(tmp), "ca", "ca", "c.json", "profile")
+            run.assert_not_called()
+
     def test_generate_checks_every_name_before_running_anything(self) -> None:
         with (
             tempfile.TemporaryDirectory() as tmp,

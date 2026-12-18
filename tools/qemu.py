@@ -94,6 +94,11 @@ def default_accel(target: str, os_name: str, host: str, supported: bool = True) 
     return wanted
 
 
+def qemu_escape(path: Path | str) -> str:
+    """Escape a path for a comma-separated QEMU option value: a comma is written twice."""
+    return str(path).replace(",", ",,")
+
+
 def network_args(types: Sequence[str], bridge_if: str = "") -> list[str]:
     """``-device``/``-netdev`` pairs, one per requested network (default: user).
 
@@ -158,7 +163,7 @@ def common_args(
             "-device",
             "virtio-blk-pci,drive=hd0",
             "-drive",
-            f"id=hd0,if=none,format=raw,file={disk}",
+            f"id=hd0,if=none,format=raw,file={qemu_escape(disk)}",
         ]
     return args + ["-uuid", vm_uuid] + network_args(nets, bridge_if)
 
@@ -238,7 +243,10 @@ def build_command(
     if bios is not None:
         command += ["-bios", str(bios)]
     if arch == "riscv64" and itb is not None:
-        command += ["-device", f"loader,addr={RISCV_ITB_ADDRESS},file={itb}"]
+        command += [
+            "-device",
+            f"loader,addr={RISCV_ITB_ADDRESS},file={qemu_escape(itb)}",
+        ]
     return command + list(shared) + list(extra)
 
 

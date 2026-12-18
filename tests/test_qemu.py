@@ -38,6 +38,13 @@ class QemuTests(unittest.TestCase):
             with self.subTest(bridge_if=bad), self.assertRaises(ToolError):
                 qemu.network_args(["bridge"], bad)
 
+    def test_a_comma_in_a_path_is_escaped_for_qemu(self) -> None:
+        self.assertEqual(qemu.qemu_escape("/tmp/a,b.img"), "/tmp/a,,b.img")
+        args = qemu.common_args(
+            "aarch64", 512, Path("/tmp/a,b.img"), [], None, "vm-uuid"
+        )
+        self.assertIn("id=hd0,if=none,format=raw,file=/tmp/a,,b.img", args)
+
     def test_bridge_needs_a_host_interface(self) -> None:
         with self.assertRaises(ToolError):
             qemu.network_args(["bridge"])
