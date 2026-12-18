@@ -221,6 +221,16 @@ class CliTests(unittest.TestCase):
         self.assertIn(label, run.call_args_list[0].args[0])
         self.assertNotIn("token", " ".join(run.call_args_list[0].args[0]))
 
+    def test_an_explicit_empty_source_is_rejected(self) -> None:
+        with self.assertRaises(ToolError):
+            self.run_cli(["--source", ""], mock.Mock())
+
+    def test_the_context_comes_from_the_environment(self) -> None:
+        run = mock.Mock()
+        with mock.patch.dict("os.environ", {"TOOLCHAIN_CONTAINER_CONTEXT": "/ctx"}):
+            self.run_cli([], run)
+        self.assertEqual(run.call_args_list[0].args[0][-1], "/ctx")
+
     def test_no_sign_skips_cosign(self) -> None:
         run = mock.Mock()
         self.run_cli(["--upload", "--repository", "r/o", "--no-sign"], run)

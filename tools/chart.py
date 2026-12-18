@@ -85,6 +85,18 @@ def push_and_reference(package: Path, target: str) -> str:
     return f"{reference}@{digest.group('digest')}"
 
 
+def validate_groups(groups: object, exclude: object) -> None:
+    """Reject a malformed ``groups`` or ``exclude`` before planning, naming the config key."""
+    if not isinstance(groups, dict) or not all(
+        isinstance(spec, dict) for spec in groups.values()
+    ):
+        raise ToolError("config key 'groups' must map each group name to an object")
+    if not isinstance(exclude, list) or not all(
+        isinstance(item, str) for item in exclude
+    ):
+        raise ToolError("config key 'exclude' must be a list of strings")
+
+
 def plan(
     groups: dict[str, dict],
     exclude: Sequence[str] = (),
@@ -205,6 +217,8 @@ def cli(argv: Sequence[str] | None) -> int:
     groups = config.get("groups")
     if groups is None:  # absent: discover; an explicit {} selects nothing
         groups = discover_groups()
+    exclude = config.get("exclude", [])
+    validate_groups(groups, exclude)
     if not groups:
         raise ToolError(
             "no charts found: run from a directory of <group>/<chart>/Chart.yaml, or add `groups` to --config"
@@ -217,11 +231,16 @@ def cli(argv: Sequence[str] | None) -> int:
         if upload
         else settings.get("registry", args.registry, default="")
     )
-    refs = plan(groups, config.get("exclude", []), args.group, args.chart)
+    if upload and not registry.strip():
+        raise ToolError(
+            "registry is required to push: pass --registry, set "
+            "TOOLCHAIN_CHART_REGISTRY, or add it to --config"
+        )
+    refs = plan(groups, exclude, args.group, args.chart)
     require_commands("helm", *(["cosign"] if upload and sign else []))
 
     with tempfile.TemporaryDirectory() as scratch:
-        output_dir = args.output_dir or Path(scratch)
+        output_dir = Path(settings.get("output_dir", args.output_dir, default=scratch))
         output_dir.mkdir(parents=True, exist_ok=True)
         packages = [(ref, build(ref, output_dir, template)) for ref in refs]
         unsigned: list[str] = []

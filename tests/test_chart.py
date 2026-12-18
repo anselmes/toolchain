@@ -147,6 +147,32 @@ class CliTests(unittest.TestCase):
             with self.assertRaises(ToolError):
                 chart.cli(["--config", str(config)])
 
+    def write_config(self, text: str) -> Path:
+        config = Path(tempfile.mkdtemp(), "c.json")
+        config.write_text(text, encoding="utf-8")
+        return config
+
+    def test_malformed_groups_and_exclude_are_tool_errors(self) -> None:
+        for text in (
+            '{"groups": ["service"]}',
+            '{"groups": {"g": "x"}}',
+            '{"exclude": "a"}',
+        ):
+            with self.subTest(text=text), mock.patch.object(chart, "require_commands"):
+                with self.assertRaises(ToolError):
+                    chart.cli(["--config", str(self.write_config(text))])
+
+    def test_an_empty_registry_cannot_push(self) -> None:
+        with self.assertRaises(ToolError) as ctx:
+            self.run_cli(["--upload", "--registry", ""], mock.Mock(), [])
+        self.assertIn("registry is required", str(ctx.exception))
+
+    def test_output_dir_comes_from_the_config(self) -> None:
+        out = Path(tempfile.mkdtemp(), "pkgs")
+        config = self.write_config(f'{{"output_dir": "{out}"}}')
+        self.run_cli(["--config", str(config)], mock.Mock(), [])
+        self.assertTrue(out.is_dir())
+
     def test_without_upload_nothing_is_pushed_or_signed(self) -> None:
         run = mock.Mock()
         push = mock.Mock()

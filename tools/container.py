@@ -271,8 +271,6 @@ def parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
     )
     parser.add_argument(
         "--context",
-        type=Path,
-        default=Path(),
         help="build context (default: current directory)",
     )
     parser.add_argument("--tag", help="image tag (default: git describe)")
@@ -311,7 +309,9 @@ def cli(argv: Sequence[str] | None) -> int:
             "TOOLCHAIN_CONTAINER_REPOSITORY, or add it to --config"
         )
     explicit = settings.get("source", args.source, default=None)
-    source = sanitize_source(explicit) if explicit else default_source()
+    # An explicit empty source is an error, not a request for the origin remote.
+    source = default_source() if explicit is None else sanitize_source(explicit)
+    context = Path(settings.get("context", args.context, default="."))
     licenses = settings.get("licenses", args.licenses, default=DEFAULT_LICENSES)
     platforms = args.platform or settings.get(
         "platforms", default=DEFAULT_PLATFORMS, cast=to_list
@@ -347,7 +347,7 @@ def cli(argv: Sequence[str] | None) -> int:
                     source,
                     licenses,
                     rev,
-                    args.context,
+                    context,
                     latest,
                     upload,
                     metadata_file,
