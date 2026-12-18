@@ -85,7 +85,8 @@ the action that needs them. Convert YAML to JSON first with `yq -o=json`. Exampl
   source label defaults to the `origin` remote.
 - `chart` and `container` sign what they push with `cosign`, by digest; pass `--no-sign` to skip.
 - `qemu` boots the U-Boot build if present, otherwise the UEFI firmware bundled with QEMU, otherwise
-  QEMU's built-in firmware; `--bios none` forces the last.
+  QEMU's built-in firmware; `--bios none` forces the last. `--nographic` opens no window and puts the
+  guest console on your terminal (quit with Ctrl-A X).
 - `libvirt` attaches a prebuilt cloud-init (NoCloud, volume label `cidata`) ISO with `--seed-iso`, as a
   persistent read-only SCSI cdrom. It does not build the ISO, and there is no default path.
 - `sandbox` mounts the current directory unless you pass `--workspace`.
