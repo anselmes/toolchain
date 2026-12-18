@@ -91,6 +91,12 @@ the action that needs them. Convert YAML to JSON first with `yq -o=json`. Exampl
   persistent read-only SCSI cdrom. It does not build the ISO, and there is no default path. `--destroy` stops the VM and undefines it with its NVRAM (plain
   `virsh undefine` refuses a UEFI domain); disk images are kept unless you add `--delete-disks`. `--no-tpm` leaves the VM
   without any TPM, so it starts without `swtpm`.
+- `libvirt --interface SPEC` (repeatable) adds NICs: `udp,PORT,LOCAL` for a point-to-point link (give two VMs
+  mirrored ports), `network,NAME`, `bridge,NAME` or `user`, each with optional `mac=`, `model=`, `boot=N` and
+  `address=`. The management NIC comes from `--vmnet`: `shared` (the default on macOS), `host` or `bridged`
+  need root, while `none` uses QEMU user-mode networking and runs without `sudo` (the default elsewhere; vmnet
+  exists only on macOS). `--local` and `--public` add extra vmnet NICs and cannot combine with `--vmnet none`.
+  A config file can list the same specs under `interfaces`.
 - `sandbox` mounts the current directory unless you pass `--workspace`.
 
 ```bash
