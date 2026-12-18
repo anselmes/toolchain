@@ -253,8 +253,9 @@ class BuildTests(unittest.TestCase):
             )
             return mock.Mock(stdout=out, returncode=0)
 
-        with tempfile.TemporaryDirectory() as tmp, mock.patch(
-            "tools.chart.run", fake_run
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            mock.patch("tools.chart.run", fake_run),
         ):
             package = chart.build(ref, Path(tmp), template=True)
             self.assertEqual(package, Path("/out/n-1.tgz"))
