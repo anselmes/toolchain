@@ -91,6 +91,14 @@ def validate_groups(groups: object, exclude: object) -> None:
         isinstance(spec, dict) for spec in groups.values()
     ):
         raise ToolError("config key 'groups' must map each group name to an object")
+    for group, spec in groups.items():
+        names = spec.get("charts")
+        if names is not None and (
+            not isinstance(names, list) or not all(isinstance(n, str) for n in names)
+        ):
+            raise ToolError(
+                f"config key 'charts' of group {group!r} must be a list of strings"
+            )
     if not isinstance(exclude, list) or not all(
         isinstance(item, str) for item in exclude
     ):
@@ -119,7 +127,7 @@ def plan(
         if names is None:  # absent: discover; an explicit [] selects nothing
             names = discover(directory)
         push_path = str(spec.get("push_path", group)).strip("/")
-        for name in names:
+        for name in dict.fromkeys(names):  # a chart listed twice is built once
             ref = ChartRef(group, name, directory / name, push_path)
             if ref.key in exclude or name in exclude:
                 LOG.info("Excluding %s", ref.key)
@@ -147,8 +155,11 @@ def build(ref: ChartRef, output_dir: Path, template: bool) -> Path:
     run(["helm", "lint", ref.path])
     if template:
         run(["helm", "template", ref.name, ref.path, "--include-crds"], quiet=True)
+    # One directory per group: two groups may hold charts with the same name and version.
+    destination = output_dir / ref.group
+    destination.mkdir(parents=True, exist_ok=True)
     result = run(
-        ["helm", "package", ref.path, "--destination", output_dir], capture=True
+        ["helm", "package", ref.path, "--destination", destination], capture=True
     )
     match = _PACKAGED.search(result.stdout)
     if match is None:

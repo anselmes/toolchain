@@ -54,6 +54,18 @@ class PlanTests(unittest.TestCase):
         with self.assertRaises(ToolError):
             chart.plan(groups, root=self.root)
 
+    def test_a_charts_string_is_not_split_into_letters(self) -> None:
+        with self.assertRaises(ToolError):
+            chart.validate_groups({"g": {"charts": "web"}}, [])
+        with self.assertRaises(ToolError):
+            chart.validate_groups({"g": {"charts": [1]}}, [])
+        chart.validate_groups({"g": {"charts": []}}, [])
+
+    def test_a_chart_listed_twice_is_planned_once(self) -> None:
+        groups = {"service": {"path": "service", "charts": ["a", "a"]}}
+        refs = chart.plan(groups, root=self.root)
+        self.assertEqual([ref.key for ref in refs], ["service/a"])
+
     def test_push_target(self) -> None:
         self.assertEqual(
             chart.push_target("oci://r/charts/", "cluster"), "oci://r/charts/cluster"
@@ -228,7 +240,7 @@ class CliTests(unittest.TestCase):
 
 
 class BuildTests(unittest.TestCase):
-    def test_build_runs_helm_steps(self) -> None:
+    def test_build_runs_helm_steps_into_a_directory_per_group(self) -> None:
         ref = chart.ChartRef("g", "n", Path("g/n"), "g")
         calls: list[list] = []
 
@@ -241,14 +253,18 @@ class BuildTests(unittest.TestCase):
             )
             return mock.Mock(stdout=out, returncode=0)
 
-        with mock.patch("tools.chart.run", fake_run):
-            package = chart.build(ref, Path("/out"), template=True)
+        with tempfile.TemporaryDirectory() as tmp, mock.patch(
+            "tools.chart.run", fake_run
+        ):
+            package = chart.build(ref, Path(tmp), template=True)
             self.assertEqual(package, Path("/out/n-1.tgz"))
             self.assertEqual(
                 [c[1] for c in calls], ["dependency", "lint", "template", "package"]
             )
+            self.assertEqual(calls[-1][-1], str(Path(tmp, "g")))
+            self.assertTrue(Path(tmp, "g").is_dir())
             calls.clear()
-            chart.build(ref, Path("/out"), template=False)
+            chart.build(ref, Path(tmp), template=False)
             self.assertNotIn("template", [c[1] for c in calls])
 
 
