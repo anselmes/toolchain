@@ -42,6 +42,13 @@ def check_pair(cert: Path, key: Path) -> None:
     LOG.info("%s matches %s", cert, key)
 
 
+def plain_name(value: str, what: str) -> str:
+    """Return ``value`` if it is a bare file name, so it cannot point outside its directory."""
+    if not value or value in (".", "..") or Path(value).name != value or "\\" in value:
+        raise ToolError(f"{what} must be a plain file name, not {value!r}")
+    return value
+
+
 def generate(
     config_dir: Path,
     output_dir: Path,
@@ -56,6 +63,9 @@ def generate(
     written to ``output_dir``.
     """
     config_dir, output_dir = config_dir.resolve(), output_dir.resolve()
+    ca = plain_name(ca, "the CA name")
+    intermediate = plain_name(intermediate, "the intermediate CA name")
+    signing_config = plain_name(signing_config, "the signing config")
     root = run(
         ["cfssl", "gencert", "-initca", config_dir / f"{ca}.json"],
         capture=True,

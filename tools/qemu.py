@@ -242,7 +242,8 @@ def build_command(
 def is_swtpm(pid: int) -> bool:
     """Whether ``pid`` is still a swtpm; a recycled PID must never be signalled."""
     result = run(["ps", "-p", str(pid), "-o", "comm="], capture=True, check=False)
-    return "swtpm" in result.stdout
+    # comm is the bare name on Linux and the full path on macOS; match the executable exactly.
+    return Path(result.stdout.strip()).name == "swtpm"
 
 
 class Tpm:

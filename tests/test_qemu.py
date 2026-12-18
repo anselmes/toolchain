@@ -269,8 +269,15 @@ class TpmTests(unittest.TestCase):
             tpm.stop()
         kill.assert_not_called()
 
-    def test_the_process_name_decides_whether_a_pidis_swtpm(self) -> None:
-        for name, expected in (("swtpm\n", True), ("zsh\n", False), ("", False)):
+    def test_the_process_name_decides_whether_a_pid_is_swtpm(self) -> None:
+        for name, expected in (
+            ("swtpm\n", True),
+            ("/opt/homebrew/bin/swtpm\n", True),
+            ("swtpm-helper\n", False),
+            ("/usr/bin/not-swtpm\n", False),
+            ("zsh\n", False),
+            ("", False),
+        ):
             with self.subTest(name=name):
                 with mock.patch.object(
                     qemu, "run", return_value=mock.Mock(stdout=name)

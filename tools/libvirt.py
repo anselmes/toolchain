@@ -110,10 +110,14 @@ def qemu_networks(
         parts.append(("vmnet-host", "local", macs["local"]))
     if public:
         parts.append(("vmnet-bridged", "public", macs["public"]))
-    if any(backend == "vmnet-bridged" for backend, _, _ in parts) and not bridge_if:
-        raise ToolError(
-            "bridged networking needs a host interface: pass --bridge-if (for example en0)"
-        )
+    if any(backend == "vmnet-bridged" for backend, _, _ in parts):
+        if not bridge_if:
+            raise ToolError(
+                "bridged networking needs a host interface: pass --bridge-if (for example en0)"
+            )
+        # The value lands in a single --qemu-commandline string: no spaces or option separators.
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", bridge_if):
+            raise ToolError(f"--bridge-if must be an interface name, not {bridge_if!r}")
     return " ".join(
         f"-netdev {backend},id={ident}"
         f"{f',ifname={bridge_if}' if backend == 'vmnet-bridged' else ''} "

@@ -31,6 +31,7 @@ DEFAULTS = {
     "partition_offset": "0x8000",
     "app_offset": "0x10000",
 }
+_BRACKET_COMMENT = re.compile(r"#\[(=*)\[.*?\]\1\]", re.DOTALL)
 _PROJECT = re.compile(
     r"^[ \t]*project[ \t]*\(\s*([^\s)]+)", re.IGNORECASE | re.MULTILINE
 )
@@ -38,7 +39,8 @@ _PROJECT = re.compile(
 
 def project_name(cmake_lists: Path) -> str:
     """Name from the first ``project(...)`` command in CMakeLists.txt, ignoring comments."""
-    match = _PROJECT.search(cmake_lists.read_text(encoding="utf-8"))
+    text = _BRACKET_COMMENT.sub("", cmake_lists.read_text(encoding="utf-8"))
+    match = _PROJECT.search(text)
     if match is None:
         raise ToolError(f"no project() call found in {cmake_lists}")
     return match.group(1)

@@ -262,6 +262,12 @@ class VmnetTests(unittest.TestCase):
             self.assertIn("vmnet-bridged,id=public,ifname=en0", public)
             self.assertNotIn("vmnet-bridge,", public)
 
+    def test_a_bridge_interface_cannot_inject_qemu_options(self) -> None:
+        with mock.patch.object(libvirt, "is_macos", return_value=True):
+            for bad in ("en0 -device x", "en0,id=y", "-x", "en 0"):
+                with self.subTest(bridge_if=bad), self.assertRaises(ToolError):
+                    libvirt.qemu_networks("bridged", False, False, MACS, bad)
+
     def test_none_uses_a_user_mode_nic_without_vmnet(self) -> None:
         self.assertEqual(
             libvirt.qemu_networks("none", False, False, MACS),

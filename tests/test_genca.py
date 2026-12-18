@@ -118,6 +118,28 @@ class GenerateTests(unittest.TestCase):
         self.assertEqual(check.call_count, 2)
 
 
+class PlainNameTests(unittest.TestCase):
+    def test_names_that_leave_their_directory_are_rejected(self) -> None:
+        for bad in ("../../outside", "a/b", "/abs", "..", ".", "", "a\\b"):
+            with self.subTest(name=bad), self.assertRaises(ToolError):
+                genca.plain_name(bad, "the CA name")
+        self.assertEqual(genca.plain_name("intermediate-ca", "x"), "intermediate-ca")
+
+    def test_generate_checks_every_name_before_running_anything(self) -> None:
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            mock.patch.object(genca, "run") as run,
+        ):
+            for args in (
+                ("../ca", "i", "c.json"),
+                ("ca", "../i", "c.json"),
+                ("ca", "i", "../c.json"),
+            ):
+                with self.subTest(args=args), self.assertRaises(ToolError):
+                    genca.generate(Path(tmp), Path(tmp), *args, "profile")
+            run.assert_not_called()
+
+
 class CliTests(unittest.TestCase):
     def test_missing_config_directory(self) -> None:
         with mock.patch.object(genca, "require_commands"):
