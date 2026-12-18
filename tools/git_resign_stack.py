@@ -165,14 +165,16 @@ def restore(branches: list[Branch], original_ref: str) -> None:
         )
 
 
-def safe_restore(branches: list[Branch], original_ref: str) -> None:
-    """Restore, and say plainly if even that fails instead of crashing."""
+def safe_restore(branches: list[Branch], original_ref: str) -> bool:
+    """Restore; return False, naming the original tips, when even that fails."""
     try:
         restore(branches, original_ref)
     except ResignError as error:
-        LOG.error("could not restore the original branches: %s", error)
+        LOG.error("RESTORE FAILED: %s", error)
         for b in branches:
             LOG.error("  original tip of %s: %s", b.name, b.old_tip)
+        return False
+    return True
 
 
 def rewrite(
@@ -343,9 +345,21 @@ def main(argv: list[str] | None = None) -> int:
     try:
         rewrite(branches, base, name, email, args.signoff, args.reset_author)
         verify(branches, base, name, email, args.reset_author, not args.no_local_verify)
-    except ResignError as error:
-        safe_restore(branches, original)
-        LOG.error("%s\nlocal branches restored; nothing was pushed", error)
+    except (
+        BaseException
+    ) as error:  # Ctrl-C and unexpected errors must not strand a rebase
+        restored = safe_restore(branches, original)
+        if not isinstance(error, ResignError):
+            raise
+        LOG.error(
+            "%s\n%s",
+            error,
+            (
+                "local branches restored; nothing was pushed"
+                if restored
+                else "nothing was pushed, but the local branches were NOT restored"
+            ),
+        )
         return 1
 
     count = git(
@@ -355,7 +369,8 @@ def main(argv: list[str] | None = None) -> int:
     )
     LOG.info("verified: %s commits re-signed, every branch's files unchanged", count)
     if args.dry_run:
-        safe_restore(branches, original)
+        if not safe_restore(branches, original):
+            return 1
         LOG.info("dry run: local branches restored")
         return 0
     if (
@@ -367,7 +382,8 @@ def main(argv: list[str] | None = None) -> int:
         .lower()
         != "y"
     ):
-        safe_restore(branches, original)
+        if not safe_restore(branches, original):
+            return 1
         LOG.info("not pushed: local branches restored")
         return 0
     try:

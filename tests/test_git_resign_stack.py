@@ -122,6 +122,15 @@ class RestoreTests(RepoCase):
         # the branches themselves were still put back
         self.assertEqual(git(self.work, "rev-parse", "a"), branches[0].old_tip)
 
+    def test_safe_restore_says_whether_it_worked(self) -> None:
+        branch = resign.Branch("a", "0" * 40, "t")
+        with mock.patch.object(resign, "restore"):
+            self.assertTrue(resign.safe_restore([branch], "main"))
+        logging.disable(logging.NOTSET)
+        with mock.patch.object(resign, "restore", side_effect=resign.ResignError("x")):
+            with self.assertLogs("toolchain.git-resign-stack", logging.ERROR):
+                self.assertFalse(resign.safe_restore([branch], "main"))
+
     def test_a_failure_while_restoring_is_reported_not_raised(self) -> None:
         logging.disable(logging.NOTSET)
         branch = resign.Branch("a", "0" * 40, "t")
