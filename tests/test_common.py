@@ -133,6 +133,10 @@ class RunTests(unittest.TestCase):
             run(self.py("pass"), cwd=Path("/nonexistent/dir"))
         self.assertIn("working directory not found", str(ctx.exception))
 
+    def test_an_empty_command_is_a_tool_error(self) -> None:
+        with self.assertRaises(ToolError):
+            run([])
+
     def test_file_as_working_directory_is_a_tool_error(self) -> None:
         with self.assertRaises(ToolError) as ctx:
             run(self.py("pass"), cwd=Path(__file__))

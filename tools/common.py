@@ -167,6 +167,8 @@ def run(
     """Run ``command`` without a shell; log it and raise ``ToolError`` on failure."""
     argv = [str(part) for part in command]
     LOG.debug("$ %s", " ".join(argv))
+    if not argv:
+        raise ToolError("cannot run an empty command")
     try:
         result = subprocess.run(  # nosec B603
             argv,
