@@ -1,0 +1,128 @@
+# SPDX-License-Identifier: GPL-3.0
+# Copyright (c) 2026 Schubert Anselme <schubert@anselm.es>
+
+import logging
+import os
+import subprocess  # nosec B404 - drives a throwaway git repository in tests
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from tools import git_resign_stack as resign
+
+
+def git(cwd: Path, *args: str) -> str:
+    env = {
+        **os.environ,
+        "GIT_AUTHOR_NAME": "t",
+        "GIT_AUTHOR_EMAIL": "t@example.com",
+        "GIT_COMMITTER_NAME": "t",
+        "GIT_COMMITTER_EMAIL": "t@example.com",
+    }
+    return subprocess.run(  # nosec B603 B607
+        ["git", "-c", "commit.gpgsign=false", *args],
+        cwd=cwd,
+        env=env,
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+
+
+class RepoCase(unittest.TestCase):
+    def setUp(self) -> None:
+        logging.disable(logging.CRITICAL)
+        self.addCleanup(logging.disable, logging.NOTSET)
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.remote, self.work = self.root / "remote.git", self.root / "work"
+        git(self.root, "init", "-q", "--bare", "-b", "main", str(self.remote))
+        git(self.root, "clone", "-q", str(self.remote), str(self.work))
+        self.commit("base")
+        git(self.work, "push", "-q", "origin", "HEAD:main")
+        cwd = os.getcwd()
+        os.chdir(self.work)
+        self.addCleanup(os.chdir, cwd)
+
+    def commit(self, name: str) -> None:
+        (self.work / name).write_text(name)
+        git(self.work, "add", name)
+        git(self.work, "commit", "-q", "-m", name)
+
+    def push_branch(self, name: str) -> None:
+        git(self.work, "checkout", "-q", "-b", name)
+        self.commit(name)
+        git(self.work, "push", "-q", "origin", name)
+
+
+class OrderAsStackTests(RepoCase):
+    def test_orders_bottom_up_whatever_the_input_order(self) -> None:
+        self.push_branch("a")
+        self.push_branch("b")
+        git(self.work, "fetch", "-q")
+        self.assertEqual(resign.order_as_stack("origin", ["b", "a"]), ["a", "b"])
+
+    def test_rejects_branches_that_are_not_one_stack(self) -> None:
+        self.push_branch("a")
+        git(self.work, "checkout", "-q", "main")
+        self.push_branch("b")
+        git(self.work, "fetch", "-q")
+        with self.assertRaises(resign.ResignError):
+            resign.order_as_stack("origin", ["a", "b"])
+
+
+class GuardTests(RepoCase):
+    def test_a_dirty_worktree_is_refused(self) -> None:
+        (self.work / "base").write_text("changed")
+        with self.assertRaises(resign.ResignError):
+            resign.require_clean_worktree()
+
+    def test_a_clean_worktree_passes(self) -> None:
+        resign.require_clean_worktree()
+
+    def test_signing_needs_a_key_and_a_known_format(self) -> None:
+        with mock.patch.object(resign, "git", return_value=""):
+            with self.assertRaises(resign.ResignError):
+                resign.require_signing_key()
+
+        def fake(*args: str, check: bool = True) -> str:
+            return "rot13" if "gpg.format" in args else "KEY"
+
+        with mock.patch.object(resign, "git", fake):
+            with self.assertRaises(resign.ResignError):
+                resign.require_signing_key()
+
+    def test_a_configured_key_passes(self) -> None:
+        def fake(*args: str, check: bool = True) -> str:
+            return "ssh" if "gpg.format" in args else "KEY"
+
+        with mock.patch.object(resign, "git", fake):
+            resign.require_signing_key()
+
+
+class RestoreTests(RepoCase):
+    def test_branches_return_to_their_old_tips(self) -> None:
+        self.push_branch("a")
+        git(self.work, "fetch", "-q")
+        branches = resign.snapshot("origin", ["a"])
+        git(self.work, "checkout", "-q", "main")
+        git(self.work, "branch", "-f", "a", "main")
+        resign.restore(branches, "main")
+        self.assertEqual(git(self.work, "rev-parse", "a"), branches[0].old_tip)
+        self.assertEqual(git(self.work, "branch", "--show-current"), "main")
+
+    def test_a_failure_while_restoring_is_reported_not_raised(self) -> None:
+        logging.disable(logging.NOTSET)
+        branch = resign.Branch("a", "0" * 40, "t")
+        with mock.patch.object(
+            resign, "restore", side_effect=resign.ResignError("boom")
+        ):
+            with self.assertLogs("toolchain.git-resign-stack", logging.ERROR) as logs:
+                resign.safe_restore([branch], "main")
+        self.assertTrue(any("0" * 40 in line for line in logs.output))
+
+
+if __name__ == "__main__":
+    unittest.main()

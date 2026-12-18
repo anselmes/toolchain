@@ -36,7 +36,7 @@ external programs, which are checked when it starts:
 | ------------------ | ------------------------------------------ |
 | `chart`            | `helm`                                     |
 | `container`        | `docker` (buildx), `cosign` (when signing) |
-| `qemu`             | `qemu-system-*`, `swtpm`                   |
+| `qemu`             | `qemu-system-*`, `swtpm` (unless no TPM)   |
 | `libvirt`          | `virt-install`, `virsh`, `qemu-img`        |
 | `sandbox`          | `docker`                                   |
 | `genca`            | `cfssl`, `cfssljson`, `openssl`            |
@@ -59,17 +59,17 @@ after creation.
 
 Run a tool with `uv run <tool>`, for example `uv run chart --help`.
 
-| Tool                    | Purpose                                                                |
-| ----------------------- | ---------------------------------------------------------------------- |
-| `chart`                 | Lint, package and push Helm charts, with groups declared in JSON       |
-| `container`             | Build multi-architecture images, push them, and sign them by digest    |
-| `qemu`                  | Launch an x86_64, arm64 or riscv64 VM with an optional swtpm TPM       |
-| `libvirt`               | Define and start a libvirt VM, or print its XML, with vmnet networking |
-| `sandbox`               | Manage a privileged Docker sandbox for development                     |
-| `genca`                 | Create a root and an intermediate CA with cfssl                        |
-| `flash-esp`             | Flash an ESP-IDF build to an ESP32                                     |
-| `git-resign-stack`      | Re-sign every commit of a stacked-branch set and push it               |
-| `chatgpt-export-parser` | Convert a ChatGPT export into categorized Markdown                     |
+| Tool                    | Purpose                                                             |
+| ----------------------- | ------------------------------------------------------------------- |
+| `chart`                 | Lint, package and push Helm charts, with groups declared in JSON    |
+| `container`             | Build multi-architecture images, push them, and sign them by digest |
+| `qemu`                  | Launch an x86_64, arm64 or riscv64 VM with an optional swtpm TPM    |
+| `libvirt`               | Define and start a libvirt VM, or print its XML, with extra NICs    |
+| `sandbox`               | Manage a privileged Docker sandbox for development                  |
+| `genca`                 | Create a root and an intermediate CA with cfssl                     |
+| `flash-esp`             | Flash an ESP-IDF build to an ESP32                                  |
+| `git-resign-stack`      | Re-sign every commit of a stacked-branch set and push it            |
+| `chatgpt-export-parser` | Convert a ChatGPT export into categorized Markdown                  |
 
 ### Configuration
 
@@ -80,23 +80,28 @@ the action that needs them. Convert YAML to JSON first with `yq -o=json`. Exampl
 [`hack/chart.json`](hack/chart.json) and [`hack/container.json`](hack/container.json).
 
 - `chart` treats each directory of the working directory that holds `<chart>/Chart.yaml` as a group
-  and pushes it to `<registry>/<group>`; a config can rename, exclude or reorder groups.
+  and pushes it to `<registry>/<group>`; `groups` and `exclude` can be set in a config file only.
 - `container` builds locally with no repository; `--repository` is needed only with `--upload`, and the
   source label defaults to the `origin` remote.
 - `chart` and `container` sign what they push with `cosign`, by digest; pass `--no-sign` to skip.
 - `qemu` boots the U-Boot build if present, otherwise the UEFI firmware bundled with QEMU, otherwise
-  QEMU's built-in firmware; `--bios none` forces the last. `--nographic` opens no window and puts the
+  QEMU's built-in firmware; `--bios none` forces the last. Firmware is looked up under the
+  QEMU install and `/usr/share/qemu`, plus `/usr/share/AAVMF` for arm64, which warns when none exists. `--nographic` opens no window and puts the
   guest console on your terminal (quit with Ctrl-A X).
 - `libvirt` attaches a prebuilt cloud-init (NoCloud, volume label `cidata`) ISO with `--seed-iso`, as a
-  persistent read-only SCSI cdrom. It does not build the ISO, and there is no default path. `--destroy` stops the VM and undefines it with its NVRAM (plain
-  `virsh undefine` refuses a UEFI domain); disk images are kept unless you add `--delete-disks`. `--no-tpm` leaves the VM
-  without any TPM, so it starts without `swtpm`.
-- `libvirt --interface SPEC` (repeatable) adds NICs: `udp,PORT,LOCAL` for a point-to-point link (give two VMs
-  mirrored ports), `network,NAME`, `bridge,NAME` or `user`, each with optional `mac=`, `model=`, `boot=N` and
-  `address=`. The management NIC comes from `--vmnet`: `shared` (the default on macOS), `host` or `bridged`
-  need root, while `none` uses QEMU user-mode networking and runs without `sudo` (the default elsewhere; vmnet
-  exists only on macOS). `--local` and `--public` add extra vmnet NICs and cannot combine with `--vmnet none`.
-  A config file can list the same specs under `interfaces`.
+  persistent read-only SCSI cdrom. It does not build the ISO, and there is no default path.
+- `libvirt` fails early when the domain already exists (skipped with `--print`). Use `--destroy` to stop
+  the VM and undefine it with its NVRAM (plain `virsh undefine` refuses a UEFI domain), `--destroy
+--delete-disks` to also delete its disk images (kept by default, and any disk another domain uses is
+  spared), or another `--name`. `--no-tpm` leaves the VM without any TPM, so it starts without `swtpm`.
+- `libvirt --interface SPEC` (repeatable) adds NICs: `udp,PORT,LOCAL` for a point-to-point link (give two
+  VMs mirrored ports; only `udp` takes `address=`), `network,NAME`, `bridge,NAME` or `user`, each with
+  optional `mac=`, `model=` and `boot=N`. Generated MACs use the `52:54:00` prefix. The management NIC
+  comes from `--vmnet`: `shared` (the default on macOS), `host` or `bridged` need root, while `none` uses
+  QEMU user-mode networking and runs without `sudo` (the default elsewhere; vmnet exists only on macOS).
+  `bridged` also needs `--bridge-if` naming the host interface. `--local` and `--public` add extra vmnet
+  NICs and cannot combine with `--vmnet none`. A config file can list the same specs under `interfaces`.
+  `qemu --net bridge` likewise needs `--bridge-if`, and an unknown `--net` type is an error.
 - `sandbox` mounts the current directory unless you pass `--workspace`.
 
 ```bash
@@ -116,6 +121,7 @@ tools for existing callers.
 | [`scripts/configure.sh`](scripts/configure.sh)     | Disable swap, then set the locale, timezone and NTP         |
 | [`scripts/environment.sh`](scripts/environment.sh) | Export environment variables such as `GPG_TTY` and `EDITOR` |
 | [`scripts/aliases.sh`](scripts/aliases.sh)         | Shell aliases                                               |
+| [`scripts/helpers.sh`](scripts/helpers.sh)         | Shared shell helpers                                        |
 | [`scripts/utils.sh`](scripts/utils.sh)             | Helpers: ISO and volume creation, port tunnels, caching     |
 | [`scripts/motd.sh`](scripts/motd.sh)               | Configure the message of the day for ONIE-compatible images |
 | [`scripts/mount.sh`](scripts/mount.sh)             | Mount and unmount a chroot's pseudo-filesystems             |

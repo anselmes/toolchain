@@ -24,10 +24,13 @@ Requires git 2.38+ (rebase --update-refs) and a working signing setup
 import argparse
 import fnmatch
 import json
+import logging
 import shutil
-import subprocess
+import subprocess  # nosec B404 B603 B607 - fixed git/gh argument lists, no shell
 import sys
 from dataclasses import dataclass
+
+LOG = logging.getLogger("toolchain.git-resign-stack")
 
 
 class ResignError(Exception):
@@ -42,14 +45,17 @@ class Branch:
 
 
 def git(*args: str, check: bool = True) -> str:
-    result = subprocess.run(["git", *args], capture_output=True, text=True)
+    result = subprocess.run(
+        ["git", *args], capture_output=True, text=True
+    )  # nosec B404 B603 B607 - fixed git/gh argument lists, no shell
     if check and result.returncode != 0:
         raise ResignError(f"git {' '.join(args)} failed:\n{result.stderr.strip()}")
     return result.stdout.strip()
 
 
 def succeeds(*args: str) -> bool:
-    return subprocess.run(["git", *args], capture_output=True).returncode == 0
+    result = subprocess.run(["git", *args], capture_output=True)  # nosec B603 B607
+    return result.returncode == 0
 
 
 def require_git_version() -> None:
@@ -71,8 +77,10 @@ def require_clean_worktree() -> None:
 def require_signing_key() -> None:
     fmt = git("config", "--get", "gpg.format", check=False) or "openpgp"
     key = git("config", "--get", "user.signingkey", check=False)
-    if fmt == "ssh" and not key:
-        raise ResignError("gpg.format is ssh but user.signingkey is not set")
+    if fmt not in ("openpgp", "ssh", "x509"):
+        raise ResignError(f"unsupported gpg.format {fmt!r}")
+    if not key:
+        raise ResignError("user.signingkey is not set; there is nothing to sign with")
 
 
 def default_base(remote: str) -> str:
@@ -87,8 +95,10 @@ def stack_branches_from_gh() -> list[str]:
         raise ResignError(
             "no branches given, and gh is not installed to read the stack"
         )
-    result = subprocess.run(
-        ["gh", "stack", "view", "--json"], capture_output=True, text=True
+    result = (
+        subprocess.run(  # nosec B404 B603 B607 - fixed git/gh argument lists, no shell
+            ["gh", "stack", "view", "--json"], capture_output=True, text=True
+        )
     )
     if result.returncode != 0:
         raise ResignError(
@@ -141,11 +151,28 @@ def snapshot(remote: str, names: list[str]) -> list[Branch]:
 
 
 def restore(branches: list[Branch], original_ref: str) -> None:
-    subprocess.run(["git", "rebase", "--abort"], capture_output=True)
+    """Put every branch back on its original tip and return to where we started."""
+    subprocess.run(
+        ["git", "rebase", "--abort"], capture_output=True
+    )  # nosec B404 B603 B607 - fixed git/gh argument lists, no shell
     git("checkout", "-q", "--detach", branches[0].old_tip)
     for b in branches:
         git("branch", "-q", "-f", b.name, b.old_tip)
-    git("checkout", "-q", original_ref, check=False)
+    if not succeeds("checkout", "-q", original_ref):
+        LOG.warning(
+            "could not return to %s; you are on a detached HEAD at the stack",
+            original_ref,
+        )
+
+
+def safe_restore(branches: list[Branch], original_ref: str) -> None:
+    """Restore, and say plainly if even that fails instead of crashing."""
+    try:
+        restore(branches, original_ref)
+    except ResignError as error:
+        LOG.error("could not restore the original branches: %s", error)
+        for b in branches:
+            LOG.error("  original tip of %s: %s", b.name, b.old_tip)
 
 
 def rewrite(
@@ -226,8 +253,8 @@ def verify(
 
 def push(branches: list[Branch], remote: str) -> None:
     for b in branches:
-        print(f"pushing {b.name}")
-        result = subprocess.run(
+        LOG.info("pushing %s", b.name)
+        result = subprocess.run(  # nosec B404 B603 B607 - fixed git/gh argument lists, no shell
             [
                 "git",
                 "push",
@@ -279,6 +306,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--yes", action="store_true", help="push without asking")
     args = parser.parse_args(argv)
+    logging.basicConfig(level=logging.INFO, format="%(message)s", stream=sys.stderr)
 
     try:
         require_git_version()
@@ -297,11 +325,16 @@ def main(argv: list[str] | None = None) -> int:
         if not names:
             raise ResignError("no branches matched")
         branches = snapshot(args.remote, order_as_stack(args.remote, names))
-        print(
-            f"{len(branches)} branches on {base}, top {branches[-1].name}; signing as {name} <{email}>"
+        LOG.info(
+            "%d branches on %s, top %s; signing as %s <%s>",
+            len(branches),
+            base,
+            branches[-1].name,
+            name,
+            email,
         )
     except ResignError as error:
-        print(f"error: {error}", file=sys.stderr)
+        LOG.error("%s", error)
         return 1
 
     original = git("symbolic-ref", "-q", "--short", "HEAD", check=False) or git(
@@ -311,11 +344,8 @@ def main(argv: list[str] | None = None) -> int:
         rewrite(branches, base, name, email, args.signoff, args.reset_author)
         verify(branches, base, name, email, args.reset_author, not args.no_local_verify)
     except ResignError as error:
-        restore(branches, original)
-        print(
-            f"error: {error}\nlocal branches restored; nothing was pushed",
-            file=sys.stderr,
-        )
+        safe_restore(branches, original)
+        LOG.error("%s\nlocal branches restored; nothing was pushed", error)
         return 1
 
     count = git(
@@ -323,10 +353,10 @@ def main(argv: list[str] | None = None) -> int:
         "--count",
         f"{git('merge-base', base, branches[-1].name)}..{branches[-1].name}",
     )
-    print(f"verified: {count} commits re-signed, every branch's files unchanged")
+    LOG.info("verified: %s commits re-signed, every branch's files unchanged", count)
     if args.dry_run:
-        restore(branches, original)
-        print("dry run: local branches restored")
+        safe_restore(branches, original)
+        LOG.info("dry run: local branches restored")
         return 0
     if (
         not args.yes
@@ -337,15 +367,15 @@ def main(argv: list[str] | None = None) -> int:
         .lower()
         != "y"
     ):
-        restore(branches, original)
-        print("not pushed: local branches restored")
+        safe_restore(branches, original)
+        LOG.info("not pushed: local branches restored")
         return 0
     try:
         push(branches, args.remote)
     except ResignError as error:
-        print(f"error: {error}", file=sys.stderr)
+        LOG.error("%s", error)
         return 1
-    print("done")
+    LOG.info("done")
     return 0
 
 

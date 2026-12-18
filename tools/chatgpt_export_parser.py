@@ -29,7 +29,12 @@ KEYWORDS = {
 }
 
 
-def infer_category(title: str, message_texts: list[str], keywords=None) -> str:
+def infer_category(
+    title: str,
+    message_texts: list[str],
+    keywords: dict[str, list[str]] | None = None,
+) -> str:
+    """Return the first category whose keywords appear in the title or messages."""
     if keywords is None:
         keywords = KEYWORDS
     content = title.lower() + " " + " ".join(message_texts).lower()
@@ -40,11 +45,17 @@ def infer_category(title: str, message_texts: list[str], keywords=None) -> str:
 
 
 def sanitize_filename(name: str) -> str:
+    """Replace characters that are invalid in filenames and cap the length at 100."""
     name = re.sub(r'[\\/*?:"<>|]', "_", name).strip()
     return name[:100]
 
 
-def parse_chat_export(input_path: Path, output_dir: Path, keywords=None) -> None:
+def parse_chat_export(
+    input_path: Path,
+    output_dir: Path,
+    keywords: dict[str, list[str]] | None = None,
+) -> None:
+    """Write one Markdown file per conversation under year/month/category."""
     if keywords is None:
         keywords = KEYWORDS
     with open(input_path, "r", encoding="utf-8") as f:

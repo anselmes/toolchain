@@ -1,0 +1,75 @@
+# SPDX-License-Identifier: GPL-3.0
+# Copyright (c) 2026 Schubert Anselme <schubert@anselm.es>
+
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+from tools import chatgpt_export_parser as parser
+
+
+class InferCategoryTests(unittest.TestCase):
+    def test_matches_title_or_messages_case_insensitively(self) -> None:
+        self.assertEqual(parser.infer_category("WireGuard setup", []), "Networking")
+        self.assertEqual(parser.infer_category("x", ["fix my GRUB"]), "Linux")
+
+    def test_falls_back_to_general(self) -> None:
+        self.assertEqual(parser.infer_category("recipes", ["pasta"]), "General")
+
+    def test_custom_keywords_replace_the_defaults(self) -> None:
+        keywords = {"Food": ["pasta"], "General": []}
+        self.assertEqual(parser.infer_category("t", ["pasta"], keywords), "Food")
+        self.assertEqual(parser.infer_category("wireguard", [], keywords), "General")
+
+
+class SanitizeFilenameTests(unittest.TestCase):
+    def test_invalid_characters_and_length(self) -> None:
+        self.assertEqual(parser.sanitize_filename('a/b:c*?"<>|d'), "a_b_c______d")
+        self.assertEqual(len(parser.sanitize_filename("x" * 300)), 100)
+
+
+class ParseChatExportTests(unittest.TestCase):
+    def test_writes_a_categorized_markdown_file(self) -> None:
+        chat = {
+            "title": "ZFS pool",
+            "create_time": 1_700_000_000,
+            "mapping": {
+                "1": {
+                    "message": {
+                        "author": {"role": "user"},
+                        "content": {"parts": ["how do I scrub?"]},
+                    }
+                },
+                "2": {"message": None},
+                "3": {
+                    "message": {
+                        "author": {"role": "assistant"},
+                        "content": {"parts": [{"text": "zpool scrub"}]},
+                    }
+                },
+            },
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            source, out = Path(tmp, "c.json"), Path(tmp, "out")
+            source.write_text(json.dumps([chat]))
+            parser.parse_chat_export(source, out)
+            files = list(out.rglob("*.md"))
+            self.assertEqual(len(files), 1)
+            self.assertEqual(files[0].parent.name, "Linux")
+            text = files[0].read_text()
+        self.assertIn("### User\n\nhow do I scrub?", text)
+        self.assertIn("### Assistant\n\nzpool scrub", text)
+
+    def test_accepts_the_conversations_wrapper(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            source, out = Path(tmp, "c.json"), Path(tmp, "out")
+            source.write_text(
+                json.dumps({"conversations": [{"title": "t", "mapping": {}}]})
+            )
+            parser.parse_chat_export(source, out)
+            self.assertEqual(len(list(out.rglob("*.md"))), 1)
+
+
+if __name__ == "__main__":
+    unittest.main()
