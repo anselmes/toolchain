@@ -364,7 +364,10 @@ def build_command(
                 "(pass a prebuilt NoCloud ISO with volume label cidata)"
             )
         # Kept attached on every boot (read-only) so cloud-init always sees the same seed.
-        disks += ["--disk", f"path={seed_iso},device=cdrom,bus=scsi,readonly=on"]
+        disks += [
+            "--disk",
+            f"path={str(seed_iso).replace(',', ',,')},device=cdrom,bus=scsi,readonly=on",
+        ]
     command = [
         "virt-install",
         f"--virt-type={settings['virt_type']}",

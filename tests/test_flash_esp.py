@@ -60,6 +60,16 @@ class FlashCommandTests(unittest.TestCase):
         )
         self.assertIn("esp32c6", cmd)
 
+    def test_the_command_uses_the_hyphenated_esptool_spelling(self) -> None:
+        cmd = flash_esp.flash_command(
+            "esptool", "/dev/x", "app", {**flash_esp.DEFAULTS}
+        )
+        for word in ("write-flash", "--flash-mode", "--flash-size", "--flash-freq"):
+            self.assertIn(word, cmd)
+        self.assertNotIn("write_flash", cmd)
+        self.assertEqual(cmd[cmd.index("--after") + 1], "hard-reset")
+        self.assertEqual(cmd[cmd.index("--before") + 1], "default-reset")
+
 
 class CliTests(unittest.TestCase):
     def project(self, tmp: str, built: bool) -> Path:

@@ -50,7 +50,7 @@ def project_name(cmake_lists: Path) -> str:
 def flash_command(
     esptool: str, device: str, name: str, opts: dict[str, object]
 ) -> list[str]:
-    """The ``esptool write_flash`` argv."""
+    """The ``esptool write-flash`` argv, spelled with hyphens (v4.7 and later, including v5)."""
     return [
         esptool,
         "-b",
@@ -58,17 +58,17 @@ def flash_command(
         "-p",
         device,
         "--after",
-        "hard_reset",
+        "hard-reset",
         "--before",
-        "default_reset",
+        "default-reset",
         "--chip",
         str(opts["chip"]),
-        "write_flash",
-        "--flash_mode",
+        "write-flash",
+        "--flash-mode",
         str(opts["flash_mode"]),
-        "--flash_size",
+        "--flash-size",
         str(opts["flash_size"]),
-        "--flash_freq",
+        "--flash-freq",
         str(opts["flash_freq"]),
         str(opts["bootloader_offset"]),
         "build/bootloader/bootloader.bin",

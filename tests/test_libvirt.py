@@ -89,6 +89,15 @@ class BuildCommandTests(unittest.TestCase):
         self.assertEqual(disks[:2], ["size=64", "size=128"])
         self.assertEqual(disks[2], f"path={iso},device=cdrom,bus=scsi,readonly=on")
 
+    def test_a_comma_in_the_seed_iso_path_is_escaped(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            iso = Path(tmp, "cloud,init.iso")
+            iso.write_text("", encoding="utf-8")
+            settings = {**SETTINGS, "seed_iso": str(iso)}
+            cmd = libvirt.build_command(options(), settings, MACS)
+        disk = next(part for part in cmd if "device=cdrom" in part)
+        self.assertIn("cloud,,init.iso,device=cdrom", disk)
+
     def test_missing_seed_iso_fails_before_anything_runs(self) -> None:
         with self.assertRaises(ToolError):
             libvirt.build_command(
