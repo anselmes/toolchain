@@ -81,7 +81,7 @@ def push_and_reference(package: Path, target: str) -> str:
             f"helm printed: {result.stdout.strip() or '(nothing)'}"
         )
     # Drop the ``:<version>`` tag but keep a registry ``host:port``.
-    reference = re.sub(r":[^/:]+$", "", pushed.group("ref"))
+    reference = re.sub(r":[^/:]+$", "", pushed.group("ref")).removeprefix("oci://")
     return f"{reference}@{digest.group('digest')}"
 
 
@@ -95,10 +95,14 @@ def validate_groups(groups: object, exclude: object) -> None:
         # The group names a package directory below the output directory.
         if group in ("", ".", "..") or Path(group).name != group:
             raise ToolError(f"group name {group!r} must be a plain directory name")
-        names = spec.get("charts")
-        if names is not None and (
-            not isinstance(names, list) or not all(isinstance(n, str) for n in names)
-        ):
+        for key in ("path", "push_path"):
+            if key in spec and not isinstance(spec[key], str):
+                raise ToolError(
+                    f"config key {key!r} of group {group!r} must be a string"
+                )
+        # Only an absent key means discovery; null is malformed.
+        names = spec.get("charts", [])
+        if not isinstance(names, list) or not all(isinstance(n, str) for n in names):
             raise ToolError(
                 f"config key 'charts' of group {group!r} must be a list of strings"
             )
@@ -126,9 +130,7 @@ def plan(
         if only_groups and group not in only_groups:
             continue
         directory = root / spec.get("path", group)
-        names = spec.get("charts")
-        if names is None:  # absent: discover; an explicit [] selects nothing
-            names = discover(directory)
+        names = spec["charts"] if "charts" in spec else discover(directory)
         push_path = str(spec.get("push_path", group)).strip("/")
         for name in dict.fromkeys(names):  # a chart listed twice is built once
             ref = ChartRef(group, name, directory / name, push_path)
@@ -228,9 +230,8 @@ def cli(argv: Sequence[str] | None) -> int:
     configure_logging(args.verbose)
     config = load_config(args.config)
     settings = Settings("chart", config)
-    groups = config.get("groups")
-    if groups is None:  # absent: discover; an explicit {} selects nothing
-        groups = discover_groups()
+    # Absent: discover; an explicit {} selects nothing and null is malformed.
+    groups = config["groups"] if "groups" in config else discover_groups()
     exclude = config.get("exclude", [])
     validate_groups(groups, exclude)
     if not groups:

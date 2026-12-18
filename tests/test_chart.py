@@ -54,6 +54,11 @@ class PlanTests(unittest.TestCase):
         with self.assertRaises(ToolError):
             chart.plan(groups, root=self.root)
 
+    def test_null_and_non_string_values_are_tool_errors(self) -> None:
+        for spec in ({"charts": None}, {"path": None}, {"path": 1}, {"push_path": 2}):
+            with self.subTest(spec=spec), self.assertRaises(ToolError):
+                chart.validate_groups({"g": spec}, [])
+
     def test_a_charts_string_is_not_split_into_letters(self) -> None:
         with self.assertRaises(ToolError):
             chart.validate_groups({"g": {"charts": "web"}}, [])
@@ -105,6 +110,18 @@ class PushTests(unittest.TestCase):
             with self.assertRaises(ToolError):
                 chart.push_and_reference(Path("x.tgz"), "oci://r")
 
+    def test_the_oci_scheme_is_dropped_before_signing(self) -> None:
+        out = (
+            "Pushed: oci://localhost:5000/charts/web:1.0.0\nDigest: sha256:" + "c" * 64
+        )
+        with mock.patch(
+            "tools.chart.run", return_value=mock.Mock(stdout=out, returncode=0)
+        ):
+            self.assertEqual(
+                chart.push_and_reference(Path("w.tgz"), "oci://localhost:5000/charts"),
+                "localhost:5000/charts/web@sha256:" + "c" * 64,
+            )
+
     def test_registry_port_is_kept_and_helm_output_is_reported(self) -> None:
         out = (
             "Pushed: localhost:5000/charts/web:1.0.0\nDigest: sha256:" + "b" * 64 + "\n"
@@ -153,6 +170,16 @@ class CliTests(unittest.TestCase):
             mock.patch.object(chart, "run", run),
         ):
             return chart.cli(argv)
+
+    def test_a_null_groups_value_is_not_discovered(self) -> None:
+        config = Path(tempfile.mkdtemp(), "c.json")
+        config.write_text('{"groups": null}', encoding="utf-8")
+        with (
+            mock.patch.object(chart, "discover_groups", return_value={"g": {}}),
+            mock.patch.object(chart, "require_commands"),
+        ):
+            with self.assertRaises(ToolError):
+                chart.cli(["--config", str(config)])
 
     def test_an_explicit_empty_groups_mapping_is_not_discovered(self) -> None:
         config = Path(tempfile.mkdtemp(), "c.json")
