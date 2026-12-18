@@ -373,6 +373,11 @@ def destroy(name: str, delete_disks: bool = False) -> None:
     )
 
 
+def domain_exists(name: str) -> bool:
+    """Whether libvirt already knows a domain called ``name``."""
+    return run(["virsh", "dominfo", name], capture=True, check=False).returncode == 0
+
+
 def cli(argv: Sequence[str] | None) -> int:
     opts = parse_args(argv)
     configure_logging(opts.verbose)
@@ -408,6 +413,12 @@ def cli(argv: Sequence[str] | None) -> int:
     require_commands(
         "virt-install", *([] if opts.print is not None else ["virsh", "qemu-img"])
     )
+    if opts.print is None and domain_exists(resolved["name"]):
+        raise ToolError(
+            f"domain {resolved['name']} already exists; remove it with "
+            f"`--destroy --name {resolved['name']}` (add --delete-disks to drop its disks) "
+            "or pick another --name"
+        )
     LOG.info(
         "VM %s: %s CPUs, %s MB, %s GB disk",
         resolved["name"],

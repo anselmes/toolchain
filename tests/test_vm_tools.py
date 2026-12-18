@@ -244,6 +244,31 @@ class LibvirtTests(unittest.TestCase):
                 self.assertEqual(image.exists(), not delete_disks)
                 self.assertTrue(iso.exists())
 
+    def test_existing_domain_fails_before_any_disk_is_created(self) -> None:
+        with (
+            mock.patch.object(libvirt, "require_commands"),
+            mock.patch.object(libvirt, "domain_exists", return_value=True),
+            mock.patch.object(libvirt, "run") as run,
+            mock.patch.object(libvirt, "create_disks") as create_disks,
+            self.assertRaises(ToolError) as caught,
+        ):
+            libvirt.cli(["--name", "vm9"])
+        self.assertIn("vm9 already exists", str(caught.exception))
+        create_disks.assert_not_called()
+        run.assert_not_called()
+
+    def test_print_skips_the_existence_check(self) -> None:
+        with (
+            mock.patch.object(libvirt, "require_commands"),
+            mock.patch.object(libvirt, "domain_exists") as exists,
+            mock.patch.object(
+                libvirt, "run", return_value=mock.Mock(stdout="<domain/>")
+            ),
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            libvirt.cli(["--print"])
+        exists.assert_not_called()
+
     def test_delete_disks_requires_destroy(self) -> None:
         with self.assertRaises(ToolError):
             libvirt.cli(["--delete-disks"])
