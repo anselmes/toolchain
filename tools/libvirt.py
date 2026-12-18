@@ -200,6 +200,11 @@ def parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
         "--no-start", action="store_true", help="define the VM but do not start it"
     )
     parser.add_argument(
+        "--destroy",
+        action="store_true",
+        help="stop and undefine the VM (with its NVRAM) and exit; disk images are kept",
+    )
+    parser.add_argument(
         "--print",
         nargs="?",
         const="",
@@ -207,6 +212,22 @@ def parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
         help="print the XML instead of creating the VM; optionally save to FILE",
     )
     return parser.parse_args(argv)
+
+
+def destroy_commands(name: str) -> list[list[str]]:
+    """virsh commands that stop ``name`` and undefine it together with its UEFI NVRAM."""
+    return [
+        ["virsh", "destroy", name],
+        ["virsh", "undefine", "--nvram", name],
+    ]
+
+
+def destroy(name: str) -> None:
+    """Remove the VM; a VM that is not running is not an error."""
+    stop, undefine = destroy_commands(name)
+    run(stop, check=False, quiet=True)
+    run(undefine)
+    LOG.info("VM %s removed; its disk images were kept", name)
 
 
 def cli(argv: Sequence[str] | None) -> int:
@@ -230,6 +251,10 @@ def cli(argv: Sequence[str] | None) -> int:
             "tcp_address", opts.tcp_address, default=DEFAULT_TCP_ADDRESS
         ),
     }
+    if opts.destroy:
+        require_commands("virsh")
+        destroy(resolved["name"])
+        return 0
     macs = {key: generate_mac() for key in ("shared", "local", "public", "tcp")}
     command = build_command(opts, resolved, macs)
     require_commands(

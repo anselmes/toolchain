@@ -159,6 +159,13 @@ class LibvirtTests(unittest.TestCase):
         cmd = libvirt.build_command(self.opts(print=""), self.settings, self.macs)
         self.assertEqual(cmd[-2:], ["--dry-run", "--print-xml"])
 
+    def test_destroy_stops_then_undefines_with_nvram(self) -> None:
+        self.assertEqual(
+            libvirt.destroy_commands("vm0"),
+            [["virsh", "destroy", "vm0"], ["virsh", "undefine", "--nvram", "vm0"]],
+        )
+        self.assertTrue(libvirt.parse_args(["--destroy"]).destroy)
+
     def test_seed_iso_is_a_readonly_scsi_cdrom_after_data_disks(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             iso = Path(tmp, "seed.iso")
