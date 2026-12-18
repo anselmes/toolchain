@@ -606,6 +606,7 @@ class CliTests(unittest.TestCase):
 
             with (
                 mock.patch.object(libvirt, "require_commands"),
+                mock.patch.object(libvirt, "require_arm_host"),
                 mock.patch.object(libvirt, "domain_exists", return_value=exists),
                 mock.patch.object(libvirt, "run", fake_run),
                 mock.patch.object(libvirt, "is_macos", return_value=False),
@@ -616,6 +617,13 @@ class CliTests(unittest.TestCase):
                 finally:
                     self.disk_left = disk.exists()
         return calls, defined
+
+    def test_an_x86_host_is_refused(self) -> None:
+        with mock.patch.object(libvirt.platform, "machine", return_value="x86_64"):
+            with self.assertRaises(ToolError):
+                libvirt.require_arm_host()
+        with mock.patch.object(libvirt.platform, "machine", return_value="arm64"):
+            libvirt.require_arm_host()
 
     def commands(self, calls: list[list[str]]) -> list[str]:
         return [call[1] if call[0] == "virsh" else call[0] for call in calls]

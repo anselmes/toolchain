@@ -122,6 +122,8 @@ def cli(argv: Sequence[str] | None) -> int:
     parser = build_parser()
     opts = parser.parse_args(argv)
     configure_logging(opts.verbose)
+    if opts.command is not None and not opts.command.strip():
+        parser.error("--exec needs a command")
     if not (opts.init or opts.shell or opts.command or opts.cleanup):
         parser.print_help()
         return 0

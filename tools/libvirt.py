@@ -6,6 +6,7 @@ import argparse
 import html
 import ipaddress
 import logging
+import platform
 import random
 import re
 import sys
@@ -58,6 +59,19 @@ def is_macos() -> bool:
 def default_virt_type() -> str:
     """``hvf`` on macOS, ``kvm`` elsewhere."""
     return "hvf" if sys.platform == "darwin" else "kvm"
+
+
+def require_arm_host() -> None:
+    """Refuse hosts that cannot run the aarch64 ``virt`` machine this tool describes.
+
+    The domain uses a GICv3 interrupt controller, ``highmem`` and virtio-mmio NICs, all of which
+    only exist on the ARM ``virt`` machine, so an x86_64 host would produce an unusable domain.
+    """
+    machine = platform.machine().lower()
+    if machine not in ("arm64", "aarch64"):
+        raise ToolError(
+            f"this tool builds aarch64 'virt' guests and needs an ARM host, not {machine}"
+        )
 
 
 def default_vmnet() -> str:
@@ -614,6 +628,7 @@ def cli(argv: Sequence[str] | None) -> int:
     specs = [*opts.interface, *config_interfaces(s.config)]
     interfaces = [parse_interface(spec) for spec in specs]
     macs = {key: generate_mac() for key in ("shared", "local", "public", "tcp")}
+    require_arm_host()
     command = build_command(opts, resolved, macs)
     require_commands(
         "virt-install", *([] if opts.print is not None else ["virsh", "qemu-img"])

@@ -73,6 +73,10 @@ class CliTests(unittest.TestCase):
             self.assertEqual(sandbox.cli([]), 0)
         self.assertIn("usage: sandbox", stdout.getvalue())
 
+    def test_an_empty_exec_is_rejected(self) -> None:
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            sandbox.cli(["--exec", ""])
+
     def test_init_creates_the_container_from_the_current_directory(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             calls = self.run_cli(["--init", "--workspace", tmp])

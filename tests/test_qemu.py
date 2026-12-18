@@ -250,9 +250,32 @@ class TpmTests(unittest.TestCase):
         tpm.pid_file = tpm.directory / "swtpm.pid"
         tpm.pid_file.write_text("999999999", encoding="utf-8")
         directory = tpm.directory
-        with mock.patch.object(qemu.os, "kill", side_effect=ProcessLookupError):
+        with (
+            mock.patch.object(qemu, "is_swtpm", return_value=True),
+            mock.patch.object(qemu.os, "kill", side_effect=ProcessLookupError),
+        ):
             tpm.stop()
         self.assertFalse(directory.exists())
+
+    def test_a_recycled_pid_is_not_signalled(self) -> None:
+        tpm = qemu.Tpm()
+        tpm.directory = Path(tempfile.mkdtemp())
+        tpm.pid_file = tpm.directory / "swtpm.pid"
+        tpm.pid_file.write_text("4242", encoding="utf-8")
+        with (
+            mock.patch.object(qemu, "is_swtpm", return_value=False),
+            mock.patch.object(qemu.os, "kill") as kill,
+        ):
+            tpm.stop()
+        kill.assert_not_called()
+
+    def test_the_process_name_decides_whether_a_pidis_swtpm(self) -> None:
+        for name, expected in (("swtpm\n", True), ("zsh\n", False), ("", False)):
+            with self.subTest(name=name):
+                with mock.patch.object(
+                    qemu, "run", return_value=mock.Mock(stdout=name)
+                ):
+                    self.assertEqual(qemu.is_swtpm(1), expected)
 
     def test_a_garbage_pid_is_logged_not_executed(self) -> None:
         tpm = qemu.Tpm()

@@ -24,6 +24,10 @@ class ProjectNameTests(unittest.TestCase):
             self.name("cmake_minimum_required(VERSION 3.16)\nproject(Bar)\n"), "Bar"
         )
 
+    def test_a_commented_example_is_not_the_project(self) -> None:
+        text = "# project(fake)\n  PROJECT ( real LANGUAGES C )\n"
+        self.assertEqual(self.name(text), "real")
+
     def test_no_project_call(self) -> None:
         with self.assertRaises(ToolError):
             self.name("add_executable(x x.c)")

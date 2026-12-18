@@ -239,6 +239,12 @@ def build_command(
     return command + list(shared) + list(extra)
 
 
+def is_swtpm(pid: int) -> bool:
+    """Whether ``pid`` is still a swtpm; a recycled PID must never be signalled."""
+    result = run(["ps", "-p", str(pid), "-o", "comm="], capture=True, check=False)
+    return "swtpm" in result.stdout
+
+
 class Tpm:
     """A swtpm daemon in a temporary directory; ``stop`` is safe to call at any point."""
 
@@ -284,7 +290,9 @@ class Tpm:
         if self.pid_file is not None and self.pid_file.exists():
             text = self.pid_file.read_text(encoding="utf-8").strip()
             try:
-                os.kill(int(text), signal.SIGTERM)
+                pid = int(text)
+                if is_swtpm(pid):
+                    os.kill(pid, signal.SIGTERM)
             except ProcessLookupError:
                 pass  # already gone
             except (ValueError, OSError) as error:

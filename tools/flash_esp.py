@@ -31,11 +31,13 @@ DEFAULTS = {
     "partition_offset": "0x8000",
     "app_offset": "0x10000",
 }
-_PROJECT = re.compile(r"project\(\s*([^\s)]+)")
+_PROJECT = re.compile(
+    r"^[ \t]*project[ \t]*\(\s*([^\s)]+)", re.IGNORECASE | re.MULTILINE
+)
 
 
 def project_name(cmake_lists: Path) -> str:
-    """Name from the first ``project(...)`` call in CMakeLists.txt."""
+    """Name from the first ``project(...)`` command in CMakeLists.txt, ignoring comments."""
     match = _PROJECT.search(cmake_lists.read_text(encoding="utf-8"))
     if match is None:
         raise ToolError(f"no project() call found in {cmake_lists}")
