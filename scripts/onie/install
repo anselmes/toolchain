@@ -21,6 +21,10 @@ ARCH="${ARCH:-${4:-$(dpkg --print-architecture)}}"
 
 # source installer: helpers sit next to this script in the unpacked payload
 INSTALLER_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# The */init helpers load their siblings from ${SCRIPTSDIR}/installer/..., so SCRIPTSDIR is the
+# directory that holds the unpacked installer/ directory.
+SCRIPTSDIR="$(dirname "${INSTALLER_DIR}")"
+export SCRIPTSDIR
 for helper in bootloader/init storage/init lib/init; do
   # shellcheck source=/dev/null
   . "${INSTALLER_DIR}/${helper}"
