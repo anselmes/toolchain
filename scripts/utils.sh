@@ -24,8 +24,8 @@
 getenv() {
   local source="${1}"
   yq '.. |(
-    ( select(kind == "scalar" and parent | kind != "seq") | (path | join("_")) + "=" + (. | @sh)),
-    ( select(kind == "seq") | (path | join("_")) + "=(" + (map(@sh) | join(" ")) + ")")
+    ( select(kind == "scalar" and parent | kind != "seq") | (path | join("_")) + "=" + (. | tostring | @sh)),
+    ( select(kind == "seq") | (path | join("_")) + "=(" + (map(tostring | @sh) | join(" ")) + ")")
   )' "${source}"
 }
 

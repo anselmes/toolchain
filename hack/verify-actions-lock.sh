@@ -6,10 +6,15 @@
 # Verify the workflow lockfile when the gh actions-lock extension is installed.
 set -Eeuo pipefail
 
-extensions="$(gh extension list 2>/dev/null || true)"
-if [[ ${extensions} == *actions-lock* ]]; then
+if ! command -v gh >/dev/null 2>&1; then
+  echo "skipping: gh is not installed (CI still enforces the lockfile)" >&2
+  exit 0
+fi
+
+# A failing gh (not logged in, no network) must not read as "extension missing".
+extensions="$(gh extension list)"
+if grep -Eq '(^|[[:space:]])gh actions-lock([[:space:]]|$)' <<<"${extensions}"; then
   gh actions-lock --verify-local
 else
-  # CI still enforces the lockfile
-  echo "skipping: the gh actions-lock extension is not installed" >&2
+  echo "skipping: the gh actions-lock extension is not installed (CI still enforces the lockfile)" >&2
 fi
