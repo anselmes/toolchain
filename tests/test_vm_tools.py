@@ -1,0 +1,107 @@
+# SPDX-License-Identifier: GPL-3.0
+# Copyright (c) 2026 Schubert Anselme <schubert@anselm.es>
+
+import argparse
+import unittest
+from pathlib import Path
+
+from tools import flash_esp, libvirt, qemu, sandbox
+from tools.common import ToolError
+
+
+class QemuTests(unittest.TestCase):
+    def test_default_accel(self) -> None:
+        self.assertEqual(
+            qemu.default_accel("arm64", "macos", "arm64", supported=True), "hvf"
+        )
+        self.assertEqual(
+            qemu.default_accel("arm64", "macos", "arm64", supported=False), "tcg"
+        )
+        self.assertEqual(qemu.default_accel("x86_64", "linux", "x86_64"), "kvm")
+        self.assertEqual(qemu.default_accel("x86_64", "linux", "arm64"), "tcg")
+
+    def test_network_args(self) -> None:
+        self.assertIn("user,id=net0", qemu.network_args([]))
+        args = qemu.network_args(["shared", "bogus"])
+        self.assertIn("vmnet-shared,id=net0", args)
+        self.assertIn("user,id=net1", args)
+
+    def test_build_command(self) -> None:
+        shared = qemu.common_args("x86_64", 1024, Path("d.img"), [], Path("/tpm"), "u")
+        self.assertIn("tpm-tis,tpmdev=tpm0", shared)
+        cmd = qemu.build_command(
+            "x86_64", Path("b.rom"), "max", "tcg", shared, ["-vnc", ":1"]
+        )
+        self.assertEqual(cmd[:3], ["qemu-system-x86_64", "-M", "q35,accel=tcg"])
+        self.assertEqual(cmd[-2:], ["-vnc", ":1"])
+        arm = qemu.common_args("arm64", 512, None, [], None, "u")
+        self.assertNotIn("-tpmdev", arm)
+        rv = qemu.build_command(
+            "riscv64", Path("spl"), "max", "tcg", [], [], Path("u.itb")
+        )
+        self.assertIn("loader,addr=0x80200000,file=u.itb", rv)
+
+
+class LibvirtTests(unittest.TestCase):
+    macs = {"shared": "m1", "local": "m2", "public": "m3", "tcp": "m4"}
+    settings = {
+        "name": "vm0",
+        "cpu_count": 2,
+        "mem_size": 8192,
+        "disk_size": 64,
+        "graphics": "none",
+        "virt_type": "hvf",
+        "os_variant": "u",
+        "tcp_address": "127.0.0.1",
+    }
+
+    def opts(self, **kw: object) -> argparse.Namespace:
+        base = dict(
+            add_disk=[],
+            local=False,
+            public=False,
+            tcp=None,
+            tcp_port=None,
+            meta_data=None,
+            user_data=None,
+            net_config=None,
+            print=None,
+        )
+        return argparse.Namespace(**{**base, **kw})
+
+    def test_basic_and_disks(self) -> None:
+        cmd = libvirt.build_command(self.opts(add_disk=[128]), self.settings, self.macs)
+        self.assertEqual(cmd.count("--disk"), 2)
+        self.assertTrue(any("vmnet-shared,id=mgmt" in part for part in cmd))
+
+    def test_tcp_requires_port(self) -> None:
+        with self.assertRaises(ToolError):
+            libvirt.build_command(self.opts(tcp="client"), self.settings, self.macs)
+
+    def test_print_with_cloud_init(self) -> None:
+        cmd = libvirt.build_command(
+            self.opts(print="", user_data=Path("u.yaml")), self.settings, self.macs
+        )
+        self.assertEqual(cmd[-3:], ["--dry-run", "--print-xml", "2"])
+        self.assertIn("user-data=u.yaml", cmd)
+
+    def test_mac(self) -> None:
+        self.assertRegex(libvirt.generate_mac(), r"^54:54:00(:[0-9a-f]{2}){3}$")
+
+
+class SandboxFlashTests(unittest.TestCase):
+    def test_run_command(self) -> None:
+        cmd = sandbox.run_command("s", "img", Path("/w"), "/c", "/init")
+        self.assertIn("/w:/c", cmd)
+        self.assertEqual(cmd[-2:], ["img", "/init"])
+
+    def test_flash(self) -> None:
+        cmd = flash_esp.flash_command(
+            "esptool", "/dev/x", "app", {**flash_esp.DEFAULTS}
+        )
+        self.assertEqual(cmd[-2:], ["0x10000", "build/app.bin"])
+        self.assertIn("esp32c6", cmd)
+
+
+if __name__ == "__main__":
+    unittest.main()

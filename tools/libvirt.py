@@ -1,0 +1,207 @@
+# SPDX-License-Identifier: GPL-3.0
+# Copyright (c) 2026 Schubert Anselme <schubert@anselm.es>
+"""Create (or print the XML of) a libvirt VM with virt-install and macOS vmnet networking."""
+
+import argparse
+import logging
+import random
+import sys
+from collections.abc import Sequence
+from pathlib import Path
+
+from tools.common import (
+    Settings,
+    ToolError,
+    add_common_arguments,
+    configure_logging,
+    entrypoint,
+    load_config,
+    require_commands,
+    run,
+)
+
+LOG = logging.getLogger("toolchain.libvirt")
+
+DEFAULT_NAME = "vm0"
+DEFAULT_CPUS = 2
+DEFAULT_MEMORY_MB = 8192
+DEFAULT_DISK_GB = 64
+DEFAULT_GRAPHICS = "none"
+DEFAULT_VIRT_TYPE = "hvf"
+DEFAULT_OS_VARIANT = "ubuntu24.04"
+DEFAULT_TCP_ADDRESS = "127.0.0.1"
+MAC_PREFIX = "54:54:00"  # locally administered
+
+
+def generate_mac(rng: random.Random | None = None) -> str:
+    """Random MAC address under the locally administered prefix."""
+    rng = rng or random.Random()  # nosec B311 - locally administered MAC, not a secret
+    return f"{MAC_PREFIX}:{rng.randrange(256):02x}:{rng.randrange(256):02x}:{rng.randrange(256):02x}"
+
+
+def qemu_networks(local: bool, public: bool, macs: dict[str, str]) -> str:
+    """The ``-netdev``/``-device`` string; vmnet-shared is always present."""
+    parts = [("vmnet-shared", "mgmt", macs["shared"])]
+    if local:
+        parts.append(("vmnet-host", "local", macs["local"]))
+    if public:
+        parts.append(("vmnet-bridge", "public", macs["public"]))
+    return " ".join(
+        f"-netdev {backend},id={ident} -device virtio-net-device,netdev={ident},mac={mac}"
+        for backend, ident, mac in parts
+    )
+
+
+def build_command(
+    opts: argparse.Namespace, settings: dict[str, object], macs: dict[str, str]
+) -> list[str]:
+    """The ``virt-install`` argv."""
+    if opts.tcp and not opts.tcp_port:
+        raise ToolError("--tcp-port is required when --tcp is enabled")
+    disks = ["--disk", f"size={settings['disk_size']}"]
+    for size in opts.add_disk:
+        disks += ["--disk", f"size={size}"]
+    command = [
+    "virt-install", f"--virt-type={settings['virt_type']}", f"--name={settings['name']}", f"--osinfo={settings['os_variant']}",
+    "--feature", "gic.version=3", "--memballoon", "model=virtio", "--tpm", "model=tpm-tis,backend.version=2.0",
+    "--watchdog", "model=i6300esb,action=reset", "--channel", "target.name=org.libguestfs.channel.0",
+    "--channel", "target.name=org.qemu.guest_agent.0", "--boot", "hd,menu=on", "--cpu", "host-passthrough",
+    f"--vcpus={settings['cpu_count']}", f"--memory={settings['mem_size']}", *disks,
+    f"--graphics={settings['graphics']}", "--network", "none",
+  ]  # fmt: skip
+    if opts.tcp:
+        command += [
+      "--network", f"type={opts.tcp},mac={macs['tcp']}",
+      "--xml", f"./devices/interface/source/@address={settings['tcp_address']}",
+      "--xml", f"./devices/interface/source/@port={opts.tcp_port}",
+    ]  # fmt: skip
+    command.append(
+        f"--qemu-commandline=-M highmem=on {qemu_networks(opts.local, opts.public, macs)}"
+    )
+    cloud = [
+        f"{key}={value}"
+        for key, value in (
+            ("meta-data", opts.meta_data),
+            ("user-data", opts.user_data),
+            ("network-config", opts.net_config),
+        )
+        if value
+    ]
+    if cloud:
+        command += ["--cloud-init", ",".join(cloud)]
+    if opts.print is not None:
+        # --dry-run stops virt-install creating storage; cloud-init emits two domains, the second is final.
+        command += ["--dry-run", "--print-xml"] + (["2"] if cloud else [])
+    return command
+
+
+def parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(prog="libvirt", description=__doc__)
+    add_common_arguments(parser)
+    parser.add_argument("-n", "--name", help=f"VM name (default {DEFAULT_NAME})")
+    parser.add_argument(
+        "-c", "--cpu-count", type=int, help=f"CPUs (default {DEFAULT_CPUS})"
+    )
+    parser.add_argument(
+        "-m", "--mem-size", type=int, help=f"memory in MB (default {DEFAULT_MEMORY_MB})"
+    )
+    parser.add_argument(
+        "-d",
+        "--disk-size",
+        type=int,
+        help=f"main disk in GB (default {DEFAULT_DISK_GB})",
+    )
+    parser.add_argument(
+        "--add-disk",
+        action="append",
+        default=[],
+        type=int,
+        metavar="GB",
+        help="additional disk (repeatable)",
+    )
+    parser.add_argument("--local", action="store_true", help="add a vmnet-host network")
+    parser.add_argument(
+        "--public", action="store_true", help="add a vmnet-bridge network"
+    )
+    parser.add_argument(
+        "--tcp",
+        nargs="?",
+        const="client",
+        choices=["client", "server"],
+        help="add a TCP network (default type: client)",
+    )
+    parser.add_argument("--tcp-port", type=int)
+    parser.add_argument(
+        "--tcp-address", help=f"TCP address (default {DEFAULT_TCP_ADDRESS})"
+    )
+    parser.add_argument("--meta-data", type=Path)
+    parser.add_argument("--user-data", type=Path)
+    parser.add_argument("--net-config", type=Path)
+    parser.add_argument(
+        "-g", "--graphics", help=f"graphics type (default {DEFAULT_GRAPHICS})"
+    )
+    parser.add_argument(
+        "--virt-type", help=f"virt-install --virt-type (default {DEFAULT_VIRT_TYPE})"
+    )
+    parser.add_argument("--os-variant", help=f"OS info (default {DEFAULT_OS_VARIANT})")
+    parser.add_argument(
+        "--print",
+        nargs="?",
+        const="",
+        metavar="FILE",
+        help="print the XML instead of creating the VM; optionally save to FILE",
+    )
+    return parser.parse_args(argv)
+
+
+def cli(argv: Sequence[str] | None) -> int:
+    opts = parse_args(argv)
+    configure_logging(opts.verbose)
+    s = Settings("libvirt", load_config(opts.config))
+    resolved = {
+        "name": s.get("name", opts.name, default=DEFAULT_NAME),
+        "cpu_count": s.get("cpu_count", opts.cpu_count, default=DEFAULT_CPUS, cast=int),
+        "mem_size": s.get(
+            "mem_size", opts.mem_size, default=DEFAULT_MEMORY_MB, cast=int
+        ),
+        "disk_size": s.get(
+            "disk_size", opts.disk_size, default=DEFAULT_DISK_GB, cast=int
+        ),
+        "graphics": s.get("graphics", opts.graphics, default=DEFAULT_GRAPHICS),
+        "virt_type": s.get("virt_type", opts.virt_type, default=DEFAULT_VIRT_TYPE),
+        "os_variant": s.get("os_variant", opts.os_variant, default=DEFAULT_OS_VARIANT),
+        "tcp_address": s.get(
+            "tcp_address", opts.tcp_address, default=DEFAULT_TCP_ADDRESS
+        ),
+    }
+    macs = {key: generate_mac() for key in ("shared", "local", "public", "tcp")}
+    command = build_command(opts, resolved, macs)
+    require_commands("virt-install")
+    LOG.info(
+        "VM %s: %s CPUs, %s MB, %s GB disk",
+        resolved["name"],
+        resolved["cpu_count"],
+        resolved["mem_size"],
+        resolved["disk_size"],
+    )
+
+    if opts.print:
+        result = run(command, capture=True)
+        Path(opts.print).write_text(result.stdout, encoding="utf-8")
+        LOG.info(
+            "XML saved to %s; define it with `virsh define --file %s`",
+            opts.print,
+            opts.print,
+        )
+    elif opts.print is not None:
+        sys.stdout.write(run(command, capture=True).stdout)
+    else:
+        run(command)
+        LOG.info("VM created; start it with `virsh start %s`", resolved["name"])
+    return 0
+
+
+main = entrypoint(cli)
+
+if __name__ == "__main__":
+    raise SystemExit(main())
