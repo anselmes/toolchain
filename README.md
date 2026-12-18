@@ -21,8 +21,8 @@ for charts, container images, VMs and certificates, plus shell scripts for ONIE 
 ## Features
 
 - **Python tools** in [`tools/`](tools/), managed with uv and using only the standard library.
-- **Layered configuration**: every tool reads a command-line flag, then an environment variable, then
-  an optional JSON file, then a neutral default. Nothing identity-specific is hard-coded.
+- **Layered configuration**: every tool except `git-resign-stack` reads a command-line flag, then an
+  environment variable, then an optional JSON file, then a neutral default. Nothing identity-specific is hard-coded.
 - **Shell scripts** in [`scripts/`](scripts/) for the dev container, ONIE installers and host helpers.
 - **Quality gates**: Trunk linting, pre-commit hooks, signed commits, and GitHub Actions CI with
   Trivy and Scorecard.
@@ -32,16 +32,16 @@ for charts, container images, VMs and certificates, plus shell scripts for ONIE 
 The Python tools need [uv](https://docs.astral.sh/uv/) and Python 3.14 or later. Each tool also calls
 external programs, which are checked when it starts:
 
-| Tool               | External programs                          |
-| ------------------ | ------------------------------------------ |
-| `chart`            | `helm`                                     |
-| `container`        | `docker` (buildx), `cosign` (when signing) |
-| `qemu`             | `qemu-system-*`, `swtpm` (unless no TPM)   |
-| `libvirt`          | `virt-install`, `virsh`, `qemu-img`        |
-| `sandbox`          | `docker`                                   |
-| `genca`            | `cfssl`, `cfssljson`, `openssl`            |
-| `flash-esp`        | `esptool`                                  |
-| `git-resign-stack` | `git` 2.38 or later, `gh`                  |
+| Tool               | External programs                                  |
+| ------------------ | -------------------------------------------------- |
+| `chart`            | `helm`                                             |
+| `container`        | `docker` (buildx), `cosign` (when signing)         |
+| `qemu`             | `qemu-system-*`, `swtpm` (unless no TPM)           |
+| `libvirt`          | `virt-install`, `virsh`, `qemu-img`                |
+| `sandbox`          | `docker`                                           |
+| `genca`            | `cfssl`, `cfssljson`, `openssl`                    |
+| `flash-esp`        | `esptool`                                          |
+| `git-resign-stack` | `git` 2.38 or later, `gh` (only to read the stack) |
 
 ## Installation
 

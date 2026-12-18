@@ -159,9 +159,9 @@ def restore(branches: list[Branch], original_ref: str) -> None:
     for b in branches:
         git("branch", "-q", "-f", b.name, b.old_tip)
     if not succeeds("checkout", "-q", original_ref):
-        LOG.warning(
-            "could not return to %s; you are on a detached HEAD at the stack",
-            original_ref,
+        raise ResignError(
+            f"the branches are restored but checking out {original_ref} failed; "
+            "you are on a detached HEAD"
         )
 
 

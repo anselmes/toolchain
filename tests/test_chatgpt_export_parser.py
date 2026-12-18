@@ -7,6 +7,7 @@ import unittest
 from pathlib import Path
 
 from tools import chatgpt_export_parser as parser
+from tools.common import ToolError
 
 
 class InferCategoryTests(unittest.TestCase):
@@ -60,6 +61,20 @@ class ParseChatExportTests(unittest.TestCase):
             text = files[0].read_text()
         self.assertIn("### User\n\nhow do I scrub?", text)
         self.assertIn("### Assistant\n\nzpool scrub", text)
+
+    def test_a_category_cannot_escape_the_output_directory(self) -> None:
+        self.assertEqual(parser.safe_directory("a/b"), "a_b")
+        for bad in ("..", ".", ""):
+            with self.subTest(bad=bad), self.assertRaises(ToolError):
+                parser.safe_directory(bad)
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp, "c.json")
+            source.write_text(json.dumps([{"title": "t", "mapping": {}}]))
+            with self.assertRaises(ToolError):
+                parser.parse_chat_export(source, Path(tmp, "out"), {"..": []})
+            parser.parse_chat_export(source, Path(tmp, "out2"), {"/escape/x": ["t"]})
+            self.assertEqual(len(list(Path(tmp, "out2").rglob("_escape_x"))), 1)
+            self.assertFalse(Path("/escape/x/t.md").exists())
 
     def test_accepts_the_conversations_wrapper(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

@@ -12,6 +12,7 @@ from pathlib import Path
 
 from tools.common import (
     Settings,
+    ToolError,
     add_common_arguments,
     configure_logging,
     entrypoint,
@@ -50,6 +51,14 @@ def sanitize_filename(name: str) -> str:
     return name[:100]
 
 
+def safe_directory(name: str) -> str:
+    """A single directory name: path separators are replaced and ``.``/``..`` are refused."""
+    cleaned = sanitize_filename(name.replace("\\", "_").replace("/", "_"))
+    if cleaned in ("", ".", ".."):
+        raise ToolError(f"category {name!r} is not usable as a directory name")
+    return cleaned
+
+
 def parse_chat_export(
     input_path: Path,
     output_dir: Path,
@@ -58,6 +67,9 @@ def parse_chat_export(
     """Write one Markdown file per conversation under year/month/category."""
     if keywords is None:
         keywords = KEYWORDS
+    # Reject unusable category names before anything is written.
+    for category in keywords:
+        safe_directory(category)
     with open(input_path, "r", encoding="utf-8") as f:
         data = json.load(f)
 
@@ -86,7 +98,7 @@ def parse_chat_export(
         month = dt.strftime("%B")  # "January", "February", etc.
         date_str = dt.strftime("%Y-%m-%d %H:%M:%S")
 
-        category = infer_category(title, content_texts, keywords)
+        category = safe_directory(infer_category(title, content_texts, keywords))
         output_path = output_dir / year / month / category / f"{title}.md"
         output_path.parent.mkdir(parents=True, exist_ok=True)
 

@@ -113,6 +113,15 @@ class RestoreTests(RepoCase):
         self.assertEqual(git(self.work, "rev-parse", "a"), branches[0].old_tip)
         self.assertEqual(git(self.work, "branch", "--show-current"), "main")
 
+    def test_a_failed_return_to_the_original_ref_is_an_error(self) -> None:
+        self.push_branch("a")
+        git(self.work, "fetch", "-q")
+        branches = resign.snapshot("origin", ["a"])
+        with self.assertRaises(resign.ResignError):
+            resign.restore(branches, "no-such-branch")
+        # the branches themselves were still put back
+        self.assertEqual(git(self.work, "rev-parse", "a"), branches[0].old_tip)
+
     def test_a_failure_while_restoring_is_reported_not_raised(self) -> None:
         logging.disable(logging.NOTSET)
         branch = resign.Branch("a", "0" * 40, "t")
