@@ -2,17 +2,21 @@
 # Copyright (c) 2026 Schubert Anselme <schubert@anselm.es>
 """Build multi-architecture container images and optionally push and sign them.
 
-Images come from ``<dockerfile_dir>/Dockerfile.<name>``; the image is named
-``<repository>/<name>``. Select images with positional Dockerfile paths or
-``--image``; with neither, every Dockerfile in the directory is built.
+Images come from ``Dockerfile.<name>`` files, named on the command line or found in
+``<dockerfile_dir>``; the image is named ``<repository>/<name>``. Select images with
+positional Dockerfile paths or ``--image``; with neither, every Dockerfile in the directory
+is built. Pushing and signing need ``--upload``.
 """
 
 import argparse
+import json
 import logging
 import re
+import tempfile
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from urllib.parse import urlsplit, urlunsplit
 
 from tools.common import (
     Settings,
@@ -42,7 +46,7 @@ class Image:
 
 
 def image_name(dockerfile: Path) -> str:
-    """``Dockerfile.<name>`` → ``<name>``; raises when there is no name part."""
+    """``Dockerfile.<name>`` → ``<name>`` (``Dockerfile.web.prod`` is ``web``); raises with no name."""
     parts = dockerfile.name.split(".", 2)
     if len(parts) < 2 or not parts[1]:
         raise ToolError(
@@ -73,17 +77,34 @@ def _exists(path: Path) -> Path:
     return path
 
 
-def default_tag() -> str:
-    """``git describe`` with the commit-count suffix made SemVer-friendly; ``main`` outside git."""
-    result = run(["git", "describe", "--tags", "--always"], capture=True, check=False)
-    described = result.stdout.strip()
-    if result.returncode != 0 or not described:
-        return "main"
-    return re.sub(r"-(\d+)-g", r"+\1.g", described)
+def _git(command: list[str], what: str, required: bool) -> str:
+    """Output of a git command; when it fails, raise if ``required`` and otherwise warn."""
+    result = run(command, capture=True, check=False)
+    output = result.stdout.strip()
+    if result.returncode == 0 and output:
+        return output
+    reason = (result.stderr or "").strip() or "no output"
+    if required:
+        raise ToolError(
+            f"cannot determine {what} ({reason}); pass it explicitly or run inside the repository"
+        )
+    LOG.warning("cannot determine %s (%s)", what, reason)
+    return ""
+
+
+def default_tag(required: bool = False) -> str:
+    """``git describe`` with the commit-count suffix made SemVer-friendly.
+
+    Outside git this is ``main``, or an error when ``required`` (a push must not guess its tag).
+    """
+    described = _git(
+        ["git", "describe", "--tags", "--always"], "the image tag", required
+    )
+    return re.sub(r"-(\d+)-g", r"+\1.g", described) if described else "main"
 
 
 def default_source() -> str:
-    """HTTPS URL of the ``origin`` remote, or an empty string outside a repository."""
+    """HTTPS URL of the ``origin`` remote without credentials, or ``""`` outside a repository."""
     result = run(["git", "remote", "get-url", "origin"], capture=True, check=False)
     url = result.stdout.strip()
     if result.returncode != 0 or not url:
@@ -91,7 +112,11 @@ def default_source() -> str:
     ssh = re.fullmatch(r"git@([^:]+):(.+?)(?:\.git)?", url)
     if ssh:
         return f"https://{ssh.group(1)}/{ssh.group(2)}"
-    return re.sub(r"\.git$", "", url)
+    parts = urlsplit(url)
+    host = parts.hostname or ""
+    netloc = f"{host}:{parts.port}" if parts.port else host
+    cleaned = urlunsplit((parts.scheme, netloc, parts.path, "", "")) if host else url
+    return re.sub(r"\.git$", "", cleaned)
 
 
 def image_reference(repository: str, name: str) -> str:
@@ -99,29 +124,28 @@ def image_reference(repository: str, name: str) -> str:
     return f"{repository}/{name}" if repository else name
 
 
-def revision() -> str:
-    result = run(["git", "rev-parse", "HEAD"], capture=True, check=False)
-    return result.stdout.strip() if result.returncode == 0 else ""
+def revision(required: bool = False) -> str:
+    """The commit being built; an error when ``required`` and git cannot say."""
+    return _git(["git", "rev-parse", "HEAD"], "the revision", required)
 
 
-def image_digest(reference: str) -> str:
-    """Manifest digest of a pushed image, read from the registry."""
-    result = run(
-        [
-            "docker",
-            "buildx",
-            "imagetools",
-            "inspect",
-            reference,
-            "--format",
-            "{{.Manifest.Digest}}",
-        ],
-        capture=True,
-    )
-    digest = result.stdout.strip()
-    if not digest.startswith("sha256:"):
-        raise ToolError(f"could not resolve the digest of {reference}")
-    return digest
+def pushed_digest(metadata_file: Path) -> str:
+    """Manifest digest buildx recorded for the image it pushed.
+
+    Reading it from the build's own metadata, not from the registry by tag, means a concurrent
+    push to the same tag cannot change what gets signed.
+    """
+    try:
+        digest = json.loads(metadata_file.read_text(encoding="utf-8")).get(
+            "containerimage.digest", ""
+        )
+    except (OSError, json.JSONDecodeError) as error:
+        raise ToolError(
+            f"could not read the build metadata {metadata_file}: {error}"
+        ) from error
+    if not str(digest).startswith("sha256:"):
+        raise ToolError(f"the build metadata {metadata_file} has no image digest")
+    return str(digest)
 
 
 def build_command(
@@ -135,8 +159,12 @@ def build_command(
     context: Path,
     latest: bool,
     push: bool,
+    metadata_file: Path | None = None,
 ) -> list[str]:
-    """The ``docker buildx build`` argv for one image."""
+    """The ``docker buildx build`` argv for one image.
+
+    ``metadata_file`` makes buildx record the pushed digest there.
+    """
     reference = image_reference(repository, image.name)
     metadata = {
         "org.opencontainers.image.description": image.name,
@@ -175,6 +203,8 @@ def build_command(
     ]
     if push:
         command.append("--push")
+        if metadata_file is not None:
+            command += ["--metadata-file", str(metadata_file)]
     command.append(str(context))
     return command
 
@@ -212,7 +242,10 @@ def parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
     )
     parser.add_argument("--tag", help="image tag (default: git describe)")
     parser.add_argument(
-        "--upload", action="store_true", default=None, help="push images and sign them"
+        "--upload",
+        action="store_true",
+        default=None,
+        help="push images (and cosign them unless --no-sign)",
     )
     parser.add_argument(
         "--no-sign",
@@ -255,36 +288,46 @@ def cli(argv: Sequence[str] | None) -> int:
     latest = settings.get("latest", args.latest, default=True, cast=to_bool)
     images = select_images(directory, args.dockerfiles, args.image)
     require_commands("docker", *(["cosign"] if upload and sign else []))
-    tag = settings.get("tag", args.tag, default=None) or default_tag()
-    rev = revision()
+    tag = settings.get("tag", args.tag, default=None) or default_tag(required=upload)
+    rev = revision(required=upload)
 
     LOG.info(
         "Repository: %s, tag: %s, platforms: %s", repository, tag, ",".join(platforms)
     )
     if not upload:
         LOG.warning("Upload disabled: images are built but not pushed")
-    for image in images:
-        LOG.info("Building %s", image.name)
-        run(
-            build_command(
-                image,
-                repository,
-                tag,
-                platforms,
-                source,
-                licenses,
-                rev,
-                args.context,
-                latest,
-                upload,
+    unsigned: list[str] = []
+    with tempfile.TemporaryDirectory() as scratch:
+        for image in images:
+            LOG.info("Building %s", image.name)
+            metadata_file = Path(scratch) / f"{image.name}.json"
+            run(
+                build_command(
+                    image,
+                    repository,
+                    tag,
+                    platforms,
+                    source,
+                    licenses,
+                    rev,
+                    args.context,
+                    latest,
+                    upload,
+                    metadata_file,
+                )
             )
-        )
-        if upload and sign:
-            reference = image_reference(repository, image.name)
-            # Sign the digest, not a mutable tag, so the signature covers exactly what was pushed.
-            signed = f"{reference}@{image_digest(f'{reference}:{tag}')}"
-            LOG.info("Signing %s", signed)
-            run(["cosign", "sign", "--yes", signed])
+            if upload and sign:
+                reference = image_reference(repository, image.name)
+                try:
+                    # Sign the digest, not a mutable tag, so the signature covers what was pushed.
+                    signed = f"{reference}@{pushed_digest(metadata_file)}"
+                    LOG.info("Signing %s", signed)
+                    run(["cosign", "sign", "--yes", signed])
+                except ToolError as error:
+                    LOG.error("%s", error)
+                    unsigned.append(reference)
+    if unsigned:
+        raise ToolError(f"pushed but NOT signed: {', '.join(unsigned)}")
     LOG.info("Processed %d image(s)", len(images))
     return 0
 

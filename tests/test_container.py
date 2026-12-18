@@ -83,14 +83,90 @@ class ContainerTests(unittest.TestCase):
         self.assertIn("web:dev", cmd)
         self.assertFalse(any("image.source" in part for part in cmd))
 
-    def test_image_digest(self) -> None:
+    def test_pushed_digest_reads_the_build_metadata(self) -> None:
+        with tempfile.TemporaryDirectory() as scratch:
+            good = Path(scratch, "web.json")
+            good.write_text('{"containerimage.digest": "sha256:abc"}')
+            self.assertEqual(container.pushed_digest(good), "sha256:abc")
+            empty = Path(scratch, "empty.json")
+            empty.write_text("{}")
+            for bad in (empty, Path(scratch, "missing.json")):
+                with self.subTest(bad=bad.name), self.assertRaises(ToolError):
+                    container.pushed_digest(bad)
+
+    def test_push_asks_buildx_for_the_digest(self) -> None:
+        image = container.Image("web", Path("Dockerfile.web"))
+        args = ("r/o", "1", ["linux/arm64"], "", "GPL-3.0", "", Path(), True)
+        cmd = container.build_command(image, *args, True, Path("m.json"))
+        self.assertEqual(cmd[cmd.index("--metadata-file") + 1], "m.json")
+        self.assertNotIn(
+            "--metadata-file",
+            container.build_command(image, *args, False, Path("m.json")),
+        )
+
+    def test_remote_credentials_are_not_published(self) -> None:
         with mock.patch(
-            "tools.container.run", return_value=mock.Mock(stdout="sha256:abc\n")
+            "tools.container.run",
+            return_value=mock.Mock(
+                stdout="https://user:token@git.example.com:8443/o/r.git\n", returncode=0
+            ),
         ):
-            self.assertEqual(container.image_digest("r/o/web:1"), "sha256:abc")
-        with mock.patch("tools.container.run", return_value=mock.Mock(stdout="")):
+            self.assertEqual(
+                container.default_source(), "https://git.example.com:8443/o/r"
+            )
+
+    def test_git_failure_blocks_a_push_but_only_warns_locally(self) -> None:
+        failed = mock.Mock(
+            stdout="", stderr="fatal: not a git repository", returncode=128
+        )
+        with mock.patch("tools.container.run", return_value=failed):
+            with self.assertRaises(ToolError) as ctx:
+                container.default_tag(required=True)
+            self.assertIn("not a git repository", str(ctx.exception))
+            with self.assertLogs("toolchain.container", "WARNING"):
+                self.assertEqual(container.default_tag(), "main")
+            self.assertEqual(container.revision(), "")
             with self.assertRaises(ToolError):
-                container.image_digest("r/o/web:1")
+                container.revision(required=True)
+
+
+class CliTests(unittest.TestCase):
+    def run_cli(self, argv: list[str], run: mock.Mock) -> int:
+        with tempfile.TemporaryDirectory() as scratch:
+            Path(scratch, "Dockerfile.web").touch()
+            with (
+                mock.patch.object(container, "require_commands"),
+                mock.patch.object(container, "run", run),
+                mock.patch.object(container, "default_source", return_value=""),
+                mock.patch.object(container, "revision", return_value="abc"),
+                mock.patch.object(container, "pushed_digest", return_value="sha256:dd"),
+            ):
+                return container.cli(
+                    ["--dockerfile-dir", scratch, "--tag", "1.0.0", *argv]
+                )
+
+    def test_upload_without_repository_is_an_error(self) -> None:
+        with self.assertRaises(ToolError):
+            self.run_cli(["--upload"], mock.Mock())
+
+    def test_local_build_never_signs(self) -> None:
+        run = mock.Mock()
+        self.run_cli([], run)
+        self.assertEqual(len(run.call_args_list), 1)
+        self.assertNotIn("--push", run.call_args_list[0].args[0])
+
+    def test_push_then_sign_the_recorded_digest(self) -> None:
+        run = mock.Mock()
+        self.run_cli(["--upload", "--repository", "r/o"], run)
+        build, sign = (call.args[0] for call in run.call_args_list)
+        self.assertIn("--push", build)
+        self.assertIn("--metadata-file", build)
+        self.assertEqual(sign, ["cosign", "sign", "--yes", "r/o/web@sha256:dd"])
+
+    def test_no_sign_skips_cosign(self) -> None:
+        run = mock.Mock()
+        self.run_cli(["--upload", "--repository", "r/o", "--no-sign"], run)
+        self.assertEqual(len(run.call_args_list), 1)
 
 
 if __name__ == "__main__":

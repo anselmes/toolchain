@@ -79,6 +79,95 @@ class PushTests(unittest.TestCase):
             with self.assertRaises(ToolError):
                 chart.push_and_reference(Path("x.tgz"), "oci://r")
 
+    def test_registry_port_is_kept_and_helm_output_is_reported(self) -> None:
+        out = (
+            "Pushed: localhost:5000/charts/web:1.0.0\nDigest: sha256:" + "b" * 64 + "\n"
+        )
+        with mock.patch("tools.chart.run", return_value=mock.Mock(stdout=out)):
+            self.assertEqual(
+                chart.push_and_reference(Path("w.tgz"), "oci://localhost:5000/charts"),
+                "localhost:5000/charts/web@sha256:" + "b" * 64,
+            )
+        with mock.patch("tools.chart.run", return_value=mock.Mock(stdout="odd output")):
+            with self.assertRaises(ToolError) as ctx:
+                chart.push_and_reference(Path("x.tgz"), "oci://r")
+        self.assertIn("odd output", str(ctx.exception))
+
+
+class CliTests(unittest.TestCase):
+    refs = [
+        chart.ChartRef("g", "a", Path("g/a"), "g"),
+        chart.ChartRef("g", "b", Path("g/b"), "g"),
+    ]
+
+    def run_cli(self, argv: list[str], run: mock.Mock, pushed: list[str]) -> int:
+        with (
+            mock.patch.object(chart, "discover_groups", return_value={"g": {}}),
+            mock.patch.object(chart, "plan", return_value=self.refs),
+            mock.patch.object(
+                chart,
+                "build",
+                side_effect=lambda ref, out, tpl: Path(f"{ref.name}.tgz"),
+            ),
+            mock.patch.object(chart, "push_and_reference", side_effect=pushed),
+            mock.patch.object(chart, "require_commands"),
+            mock.patch.object(chart, "run", run),
+        ):
+            return chart.cli(argv)
+
+    def test_without_upload_nothing_is_pushed_or_signed(self) -> None:
+        run = mock.Mock()
+        push = mock.Mock()
+        with mock.patch.object(chart, "push_and_reference", push):
+            self.run_cli([], run, [])
+        run.assert_not_called()
+        push.assert_not_called()
+
+    def test_upload_signs_the_digest_after_each_push(self) -> None:
+        run = mock.Mock()
+        self.assertEqual(
+            self.run_cli(
+                ["--upload", "--registry", "oci://r"],
+                run,
+                ["r/g/a@sha256:1", "r/g/b@sha256:2"],
+            ),
+            0,
+        )
+        self.assertEqual(
+            [call.args[0] for call in run.call_args_list],
+            [
+                ["cosign", "sign", "--yes", "r/g/a@sha256:1"],
+                ["cosign", "sign", "--yes", "r/g/b@sha256:2"],
+            ],
+        )
+
+    def test_no_sign_skips_cosign(self) -> None:
+        run = mock.Mock()
+        self.run_cli(
+            ["--upload", "--registry", "oci://r", "--no-sign"],
+            run,
+            ["r/g/a@sha256:1", "r/g/b@sha256:2"],
+        )
+        run.assert_not_called()
+
+    def test_upload_needs_a_registry(self) -> None:
+        with self.assertRaises(ToolError):
+            self.run_cli(["--upload"], mock.Mock(), [])
+
+    def test_a_signing_failure_is_summarised_after_the_rest_are_signed(self) -> None:
+        def run(command: list[str]) -> None:
+            if "sha256:1" in command[-1]:
+                raise ToolError("cosign failed")
+
+        with self.assertRaises(ToolError) as ctx:
+            self.run_cli(
+                ["--upload", "--registry", "oci://r"],
+                mock.Mock(side_effect=run),
+                ["r/g/a@sha256:1", "r/g/b@sha256:2"],
+            )
+        self.assertIn("pushed but NOT signed: r/g/a@sha256:1", str(ctx.exception))
+        self.assertNotIn("sha256:2", str(ctx.exception))
+
 
 class BuildTests(unittest.TestCase):
     def test_build_runs_helm_steps(self) -> None:

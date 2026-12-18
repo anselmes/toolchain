@@ -2,9 +2,10 @@
 # Copyright (c) 2026 Schubert Anselme <schubert@anselm.es>
 """Build, lint, package and optionally push Helm charts.
 
-Charts are declared as groups in a JSON config; a group's push path is appended
-to the registry. A group without ``charts`` is auto-discovered (every
-subdirectory containing ``Chart.yaml``).
+Groups come from the JSON config or, without one, from the current directory
+(``<group>/<chart>/Chart.yaml``); a group's push path is appended to the registry.
+A group without ``charts`` is auto-discovered (every subdirectory containing
+``Chart.yaml``). ``groups`` and ``exclude`` are read from the config file only.
 """
 
 import argparse
@@ -66,14 +67,17 @@ def discover_groups(root: Path = Path()) -> dict[str, dict]:
 
 
 def push_and_reference(package: Path, target: str) -> str:
-    """Push ``package`` and return the immutable ``<chart>@<digest>`` reference helm reports."""
+    """Push ``package``; return the immutable ``<registry path>/<chart>@<digest>`` helm reports."""
     result = run(["helm", "push", package, target], capture=True)
     pushed, digest = _PUSHED.search(result.stdout), _DIGEST.search(result.stdout)
     if pushed is None or digest is None:
         raise ToolError(
-            f"could not read the pushed reference and digest from helm for {package}"
+            f"could not read the pushed reference and digest from helm for {package}; "
+            f"helm printed: {result.stdout.strip() or '(nothing)'}"
         )
-    return f"{pushed.group('ref').rsplit(':', 1)[0]}@{digest.group('digest')}"
+    # Drop the ``:<version>`` tag but keep a registry ``host:port``.
+    reference = re.sub(r":[^/:]+$", "", pushed.group("ref"))
+    return f"{reference}@{digest.group('digest')}"
 
 
 def plan(
@@ -200,7 +204,7 @@ def cli(argv: Sequence[str] | None) -> int:
     registry = (
         settings.get("registry", args.registry)
         if upload
-        else args.registry or settings.config.get("registry", "")
+        else settings.get("registry", args.registry, default="")
     )
     refs = plan(groups, config.get("exclude", []), args.group, args.chart)
     require_commands("helm", *(["cosign"] if upload and sign else []))
@@ -209,15 +213,22 @@ def cli(argv: Sequence[str] | None) -> int:
         output_dir = args.output_dir or Path(scratch)
         output_dir.mkdir(parents=True, exist_ok=True)
         packages = [(ref, build(ref, output_dir, template)) for ref in refs]
+        unsigned: list[str] = []
         if upload:
             for ref, package in packages:
                 pushed = push_and_reference(
                     package, push_target(registry, ref.push_path)
                 )
                 if sign:
-                    # Sign the digest, not a mutable tag, so the signature covers exactly what was pushed.
-                    LOG.info("Signing %s", pushed)
-                    run(["cosign", "sign", "--yes", pushed])
+                    try:
+                        # Sign the digest, not a mutable tag, so the signature covers what was pushed.
+                        LOG.info("Signing %s", pushed)
+                        run(["cosign", "sign", "--yes", pushed])
+                    except ToolError as error:
+                        LOG.error("%s", error)
+                        unsigned.append(pushed)
+        if unsigned:
+            raise ToolError(f"pushed but NOT signed: {', '.join(unsigned)}")
     LOG.info(
         "Processed %d chart(s)%s", len(packages), " and pushed them" if upload else ""
     )
