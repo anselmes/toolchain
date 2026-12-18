@@ -306,5 +306,25 @@ class BuildTests(unittest.TestCase):
             self.assertNotIn("template", [c[1] for c in calls])
 
 
+class UniquePackageTests(unittest.TestCase):
+    def test_charts_with_distinct_packages_pass(self) -> None:
+        a = chart.ChartRef("g", "a", Path("g/a"), "g")
+        b = chart.ChartRef("g", "b", Path("g/b"), "g")
+        chart.check_unique_packages(
+            [(a, Path("out/g/a-1.tgz")), (b, Path("out/g/b-1.tgz"))]
+        )
+
+    def test_two_directories_with_one_name_and_version_are_rejected(self) -> None:
+        a = chart.ChartRef("g", "a", Path("g/a"), "g")
+        copy = chart.ChartRef("g", "a-copy", Path("g/a-copy"), "g")
+        with self.assertRaises(ToolError) as ctx:
+            chart.check_unique_packages(
+                [(a, Path("out/g/a-1.tgz")), (copy, Path("out/g/a-1.tgz"))]
+            )
+        self.assertIn("g/a", str(ctx.exception))
+        self.assertIn("g/a-copy", str(ctx.exception))
+        self.assertIn("a-1.tgz", str(ctx.exception))
+
+
 if __name__ == "__main__":
     unittest.main()

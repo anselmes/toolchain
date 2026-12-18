@@ -178,6 +178,24 @@ def build(ref: ChartRef, output_dir: Path, template: bool) -> Path:
     return Path(match.group("path"))
 
 
+def check_unique_packages(packages: Sequence[tuple[ChartRef, Path]]) -> None:
+    """Reject charts whose packages share one file.
+
+    helm names a package <name>-<version>.tgz from Chart.yaml, not from the directory, so two
+    directories of a group that declare the same name and version (typically a copied chart whose
+    Chart.yaml was not updated) write the same file: the second build replaces the first and the
+    same package would be pushed twice.
+    """
+    owners: dict[Path, ChartRef] = {}
+    for ref, package in packages:
+        first = owners.setdefault(package, ref)
+        if first is not ref:
+            raise ToolError(
+                f"{first.key} and {ref.key} both package to {package.name}; give each "
+                "Chart.yaml its own name and version"
+            )
+
+
 def parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         prog="chart", description=__doc__.split("\n\n", maxsplit=1)[0]
@@ -264,6 +282,7 @@ def cli(argv: Sequence[str] | None) -> int:
         output_dir = Path(settings.get("output_dir", args.output_dir, default=scratch))
         output_dir.mkdir(parents=True, exist_ok=True)
         packages = [(ref, build(ref, output_dir, template)) for ref in refs]
+        check_unique_packages(packages)
         unsigned: list[str] = []
         if upload:
             for ref, package in packages:
