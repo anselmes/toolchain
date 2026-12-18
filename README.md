@@ -1,122 +1,121 @@
 # Toolchain
 
-A comprehensive development toolchain and environment setup for modern software development.
+Developer tooling for building, packaging and testing infrastructure: a stdlib-only Python toolset
+for charts, container images, VMs and certificates, plus shell scripts for ONIE installer images.
 
 ---
 
 [![OpenSSF Scorecard][ossf-score-badge]][ossf-score-link]
-[![Contiuos Integration][ci-badge]][ci-link]
+[![Continuous Integration][ci-badge]][ci-link]
 [![Review][review-badge]][review-link]
 
-[ossf-score-badge]: https://api.securityscorecards.dev/projects/github.com/anselmes/tooling/badge
-[ossf-score-link]: https://securityscorecards.dev/viewer/?uri=github.com/anselmes/tooling
-[ci-badge]: https://github.com/anselmes/tooling/actions/workflows/cicd.yml/badge.svg
-[ci-link]: https://github.com/anselmes/tooling/actions/workflows/cicd.yml
-[review-badge]: https://github.com/anselmes/tooling/actions/workflows/required/anselmes/cicd/.github/workflows/review.yml/badge.svg
-[review-link]: https://github.com/anselmes/tooling/actions/workflows/required/anselmes/cicd/.github/workflows/review.yml
+[ossf-score-badge]: https://api.securityscorecards.dev/projects/github.com/anselmes/toolchain/badge
+[ossf-score-link]: https://securityscorecards.dev/viewer/?uri=github.com/anselmes/toolchain
+[ci-badge]: https://github.com/anselmes/toolchain/actions/workflows/cicd.yml/badge.svg
+[ci-link]: https://github.com/anselmes/toolchain/actions/workflows/cicd.yml
+[review-badge]: https://github.com/anselmes/toolchain/actions/workflows/required/anselmes/cicd/.github/workflows/review.yml/badge.svg
+[review-link]: https://github.com/anselmes/toolchain/actions/workflows/required/anselmes/cicd/.github/workflows/review.yml
 
 ---
 
-## Overview
-
-This repository provides a complete development toolchain with:
-
-- **Development Environment**: Preconfigured devcontainer with essential tools
-- **Automation Scripts**: Installation, configuration, and utility scripts
-- **Kubernetes Cluster Management**: Bootstrap scripts for Kind, Minikube, and K0s
-- **Security Tools**: Certificate generation and security utilities
-- **Hardware Tools**: ESP32 flashing and embedded development support
-- **Quality Assurance**: Comprehensive linting, formatting, and security scanning
-
-## Quick Start
-
-### Using Dev Container
-
-1. Open the repository in Visual Studio Code
-2. When prompted, click "Reopen in Container"
-3. The environment will be automatically configured
-
-### Manual Setup
-
-```bash
-# Configure the environment
-./scripts/configure.sh
-
-# Install development tools
-./scripts/install.sh
-```
-
-## Tools and Scripts
-
-### Core Scripts
-
-- [`scripts/install.sh`](scripts/install.sh) - Install development tools and binaries
-- [`scripts/configure.sh`](scripts/configure.sh) - Configure development environment
-- [`scripts/environment.sh`](scripts/environment.sh) - Environment variable setup
-- [`scripts/utils.sh`](scripts/utils.sh) - Utility functions for other scripts
-
-### Language-Specific Installers
-
-- [`scripts/install/go.sh`](scripts/install/go.sh) - Go toolchain setup
-- [`scripts/install/rust.sh`](scripts/install/rust.sh) - Rust toolchain setup
-- [`scripts/install/swift.sh`](scripts/install/swift.sh) - Swift toolchain setup
-
-### Python tools
-
-Developer tools are a stdlib-only [uv](https://docs.astral.sh/uv/) project (`pyproject.toml`, modules in [`tools/`](tools/)). Run them with `uv run <tool> --help`.
-
-| Tool                                        | Purpose                                                      |
-| ------------------------------------------- | ------------------------------------------------------------ |
-| `chart`                                     | Lint, package and push Helm charts (groups declared in JSON) |
-| `container`                                 | Build, push and cosign multi-arch images                     |
-| `qemu`, `libvirt`, `sandbox`                | VM and sandbox helpers                                       |
-| `genca`                                     | Root and intermediate CA with cfssl                          |
-| `flash-esp`                                 | Flash an ESP32 build                                         |
-| `git-resign-stack`, `chatgpt-export-parser` | Repository and export utilities                              |
-
-Every tool resolves settings as: CLI flag, then `TOOLCHAIN_<TOOL>_<KEY>` environment variable, then `--config file.json`, then a neutral default. Convert YAML first with `yq -o=json`. Examples: [`hack/`](hack/). Run the tests with `make test`.
-
-### Utilities
-
-- [`scripts/createvm.sh`](scripts/createvm.sh) - Create and manage VMs
-- [`scripts/genswaggerui.sh`](scripts/genswaggerui.sh) - Generate Swagger UI documentation
-- [`scripts/pull-images.sh`](scripts/pull-images.sh) - Pull Docker images
-
 ## Features
 
-### Development Environment
+- **Python tools** in [`tools/`](tools/), managed with uv and using only the standard library.
+- **Layered configuration**: every tool reads a command-line flag, then an environment variable, then
+  an optional JSON file, then a neutral default. Nothing identity-specific is hard-coded.
+- **Shell scripts** in [`scripts/`](scripts/) for the dev container, ONIE installers and host helpers.
+- **Quality gates**: Trunk linting, pre-commit hooks, signed commits, and GitHub Actions CI with
+  Trivy and Scorecard.
 
-- **Devcontainer**: Fully configured development environment with Visual Studio Code extensions
-- **Shell Setup**: Oh My Zsh configuration with custom aliases and environment
-- **Tool Installation**: Automated installation of development tools and binaries
+## Prerequisites
 
-### Kubernetes Support
+The Python tools need [uv](https://docs.astral.sh/uv/) and Python 3.14 or later. Each tool also calls
+external programs, which are checked when it starts:
 
-- **Multiple Distributions**: Support for Kind, Minikube, and K0s clusters
-- **Gateway API**: Automatic installation of Gateway API CRDs
-- **Volume Snapshots**: External snapshotter support
+| Tool               | External programs                          |
+| ------------------ | ------------------------------------------ |
+| `chart`            | `helm`                                     |
+| `container`        | `docker` (buildx), `cosign` (when signing) |
+| `qemu`             | `qemu-system-*`, `swtpm`                   |
+| `libvirt`          | `virt-install`                             |
+| `sandbox`          | `docker`                                   |
+| `genca`            | `cfssl`, `cfssljson`, `openssl`            |
+| `flash-esp`        | `esptool`                                  |
+| `git-resign-stack` | `git` 2.38 or later, `gh`                  |
 
-### Security
+## Installation
 
-- **Certificate Management**: Automated CA and intermediate certificate generation
-- **Security Scanning**: Integrated security scanning with Trivy and other tools
-- **Secrets Management**: Secure handling of sensitive data
+```bash
+git clone git@github.com:anselmes/toolchain.git
+cd toolchain
+uv sync
+```
 
-### Quality Assurance
+Alternatively, open the repository in VS Code and choose "Reopen in Container" to use the dev
+container in [`.devcontainer/`](.devcontainer/); it runs [`scripts/configure.sh`](scripts/configure.sh)
+after creation.
 
-- **Linting**: Comprehensive linting with Trunk.io
-- **Pre-commit Hooks**: Automated code quality checks
-- **CI/CD**: GitHub Actions workflows for continuous integration
+## Usage
 
-## Configuration
+Run a tool with `uv run <tool>`, for example `uv run chart --help`.
 
-The toolchain uses YAML configuration files for various components:
+| Tool                    | Purpose                                                             |
+| ----------------------- | ------------------------------------------------------------------- |
+| `chart`                 | Lint, package and push Helm charts, with groups declared in JSON    |
+| `container`             | Build multi-architecture images, push them, and sign them by digest |
+| `qemu`                  | Launch an x86_64, arm64 or riscv64 VM with an optional swtpm TPM    |
+| `libvirt`               | Create a libvirt VM, or print its XML, with macOS vmnet networking  |
+| `sandbox`               | Manage a privileged Docker sandbox for development                  |
+| `genca`                 | Create a root and an intermediate CA with cfssl                     |
+| `flash-esp`             | Flash an ESP-IDF build to an ESP32                                  |
+| `git-resign-stack`      | Re-sign every commit of a stacked-branch set and push it            |
+| `chatgpt-export-parser` | Convert a ChatGPT export into categorized Markdown                  |
 
-- Tool versions and installation settings
-- Cluster configurations
-- VM specifications
-- Security policies
+### Configuration
+
+Each setting resolves in this order: command-line flag, the `TOOLCHAIN_<TOOL>_<KEY>` environment
+variable, the `--config file.json` file, then a built-in default. Settings with no sensible default,
+such as a registry or repository, are required and produce an error when missing. Convert YAML to
+JSON first with `yq -o=json`. Examples are in [`hack/chart.json`](hack/chart.json) and
+[`hack/container.json`](hack/container.json).
+
+```bash
+uv run chart --config hack/chart.json --group service --upload
+uv run container --config hack/container.json --image web --upload
+uv run qemu disk.img --arm64 -- -vnc :1
+```
+
+Arguments for QEMU itself go after `--`. [`scripts/chart.sh`](scripts/chart.sh) and
+[`scripts/container.sh`](scripts/container.sh) are thin wrappers around the `chart` and `container`
+tools for existing callers.
+
+### Shell scripts
+
+| Script                                             | Purpose                                                     |
+| -------------------------------------------------- | ----------------------------------------------------------- |
+| [`scripts/configure.sh`](scripts/configure.sh)     | Disable swap, then set the locale, timezone and NTP         |
+| [`scripts/environment.sh`](scripts/environment.sh) | Export environment variables such as `GPG_TTY` and `EDITOR` |
+| [`scripts/aliases.sh`](scripts/aliases.sh)         | Shell aliases                                               |
+| [`scripts/utils.sh`](scripts/utils.sh)             | Helpers: ISO and volume creation, port tunnels, caching     |
+| [`scripts/motd.sh`](scripts/motd.sh)               | Configure the message of the day for ONIE-compatible images |
+| [`scripts/mount.sh`](scripts/mount.sh)             | Mount and unmount a chroot's pseudo-filesystems             |
+| [`scripts/onie/`](scripts/onie/)                   | ONIE installer, platform database and storage helpers       |
+| [`scripts/quartus.sh`](scripts/quartus.sh)         | Intel Quartus environment variables                         |
+
+## Development
+
+```bash
+make help    # list targets
+make test    # unit tests (uv run python -m unittest)
+make lint    # trunk check
+make fmt     # trunk fmt
+```
+
+Every commit and release tag must be signed. Commit messages follow the conventional format, and
+multi-part changes are opened as a `gh stack` of pull requests. Pre-commit hooks and Trunk run the
+linters locally; CI repeats them with super-linter.
 
 ## License
 
-This project is licensed under the GNU General Public License, version 3 (GPL-3.0). See [LICENSE](LICENSE) for details.
+This project is licensed under the GNU General Public License, version 3 (GPL-3.0). See
+[LICENSE](LICENSE) for details.
