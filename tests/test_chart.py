@@ -59,6 +59,11 @@ class PlanTests(unittest.TestCase):
             with self.subTest(spec=spec), self.assertRaises(ToolError):
                 chart.validate_groups({"g": spec}, [])
 
+    def test_chart_names_cannot_leave_the_group_directory(self) -> None:
+        for bad in ("../other", "/abs/chart", "a/b", ".."):
+            with self.subTest(chart=bad), self.assertRaises(ToolError):
+                chart.validate_groups({"g": {"charts": [bad]}}, [])
+
     def test_a_charts_string_is_not_split_into_letters(self) -> None:
         with self.assertRaises(ToolError):
             chart.validate_groups({"g": {"charts": "web"}}, [])

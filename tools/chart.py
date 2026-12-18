@@ -106,6 +106,12 @@ def validate_groups(groups: object, exclude: object) -> None:
             raise ToolError(
                 f"config key 'charts' of group {group!r} must be a list of strings"
             )
+        # Each name is a directory below the group's path.
+        for name in names:
+            if name in ("", ".", "..") or Path(name).name != name:
+                raise ToolError(
+                    f"chart {name!r} of group {group!r} must be a plain directory name"
+                )
     if not isinstance(exclude, list) or not all(
         isinstance(item, str) for item in exclude
     ):
