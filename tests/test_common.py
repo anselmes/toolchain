@@ -82,6 +82,25 @@ class SettingsEdgeTests(unittest.TestCase):
         self.assertIn("config key 'n'", str(cfg.exception))
 
 
+class CastErrorTests(unittest.TestCase):
+    def test_a_rejected_environment_value_names_the_variable(self) -> None:
+        settings = Settings("d", {}, {"TOOLCHAIN_D_ON": "maybe"})
+        with self.assertRaises(ToolError) as ctx:
+            settings.get("on", cast=to_bool)
+        self.assertIn("TOOLCHAIN_D_ON", str(ctx.exception))
+        self.assertIn("not a boolean", str(ctx.exception))
+
+    def test_a_rejected_config_value_names_the_key(self) -> None:
+        with self.assertRaises(ToolError) as ctx:
+            Settings("d", {"on": "maybe"}, {}).get("on", cast=to_bool)
+        self.assertIn("'on'", str(ctx.exception))
+
+    def test_a_json_object_is_not_a_list(self) -> None:
+        with self.assertRaises(ToolError):
+            to_list({"primary": "x"})
+        self.assertEqual(to_list(["a", 1]), ["a", "1"])
+
+
 class RunTests(unittest.TestCase):
     def py(self, code: str) -> list[str]:
         return [sys.executable, "-c", code]

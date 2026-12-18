@@ -82,15 +82,15 @@ def to_list(value: Any) -> list[str]:
     """Parse a list from a JSON array or a comma-separated environment string."""
     if isinstance(value, str):
         return [item.strip() for item in value.split(",") if item.strip()]
+    if not isinstance(value, (list, tuple)):
+        raise ToolError(f"not a list: {value!r}")
     return [str(item) for item in value]
 
 
 def _cast_value[T](cast: Callable[[Any], T], value: Any, source: str) -> T:
     try:
         return cast(value)
-    except ToolError:
-        raise
-    except (ValueError, TypeError, AttributeError) as error:
+    except (ToolError, ValueError, TypeError, AttributeError) as error:
         raise ToolError(f"invalid value {value!r} from {source}: {error}") from error
 
 
