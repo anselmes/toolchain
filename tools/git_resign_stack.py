@@ -255,7 +255,8 @@ def verify(
 
 
 def push(branches: list[Branch], remote: str) -> None:
-    for b in branches:
+    """Push bottom-up; a failure names the branches already pushed and the ones left to push."""
+    for done, b in enumerate(branches):
         LOG.info("pushing %s", b.name)
         argv = [
             "git",
@@ -267,8 +268,14 @@ def push(branches: list[Branch], remote: str) -> None:
         ]
         result = _run(argv)
         if result.returncode != 0:
+            pushed = ", ".join(p.name for p in branches[:done]) or "none"
+            left = ", ".join(f"{p.name} (old tip {p.old_tip})" for p in branches[done:])
+            # A re-run cannot resume: the local branches are already rewritten, so the old remote
+            # tips no longer sit under them. Finish by hand with a lease on each old tip.
             raise ResignError(
-                f"push of {b.name} was rejected; branches below it are already pushed. Fix it and re-run."
+                f"push of {b.name} was rejected. Already pushed: {pushed}. To push: {left}. "
+                f"Fix the cause, then run `git push --force-with-lease=<branch>:<old tip> "
+                f"{remote} <branch>` for each, bottom-up."
             )
 
 

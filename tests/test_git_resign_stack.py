@@ -114,6 +114,22 @@ class ConfirmTests(unittest.TestCase):
                     self.assertFalse(resign.confirm("?"))
 
 
+class PushTests(unittest.TestCase):
+    def test_a_rejected_push_names_what_is_pushed_and_what_is_left(self) -> None:
+        branches = [
+            resign.Branch("a", "old-a", "t1"),
+            resign.Branch("b", "old-b", "t2"),
+            resign.Branch("c", "old-c", "t3"),
+        ]
+        results = [mock.Mock(returncode=0), mock.Mock(returncode=1)]
+        with mock.patch.object(resign, "_run", side_effect=results):
+            with self.assertRaises(resign.ResignError) as ctx:
+                resign.push(branches, "origin")
+        message = str(ctx.exception)
+        self.assertIn("Already pushed: a", message)
+        self.assertIn("b (old tip old-b), c (old tip old-c)", message)
+
+
 class RestoreTests(RepoCase):
     def test_branches_return_to_their_old_tips(self) -> None:
         self.push_branch("a")

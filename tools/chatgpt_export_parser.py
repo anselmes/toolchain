@@ -67,8 +67,10 @@ def parse_categories(value: Any) -> dict[str, list[str]]:
         except json.JSONDecodeError as error:
             raise ToolError(f"categories is not valid JSON: {error}") from error
     if not isinstance(value, dict) or not all(
-        isinstance(words, list) and all(isinstance(word, str) for word in words)
-        for words in value.values()
+        isinstance(name, str)
+        and isinstance(words, list)
+        and all(isinstance(word, str) for word in words)
+        for name, words in value.items()
     ):
         raise ToolError(
             'categories must map each name to a list of words, e.g. {"Food": ["pasta"]}'
@@ -93,11 +95,17 @@ def parse_chat_export(
             raise ToolError(
                 f"categories {owners[directory]!r} and {category!r} would share the directory {directory!r}"
             )
-    with open(input_path, "r", encoding="utf-8") as f:
-        data = json.load(f)
+    try:
+        with open(input_path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+    except json.JSONDecodeError as error:
+        raise ToolError(
+            f"{input_path} is not a valid ChatGPT export ({error})"
+        ) from error
 
     chats = data if isinstance(data, list) else data.get("conversations", [])
 
+    written: set[Path] = set()
     for chat in chats:
         title = sanitize_filename(chat.get("title", "untitled"))
         messages = chat.get("mapping", {})
@@ -123,6 +131,12 @@ def parse_chat_export(
 
         category = safe_directory(infer_category(title, content_texts, keywords))
         output_path = output_dir / year / month / category / f"{title}.md"
+        # Same title, minute and category: keep both conversations instead of overwriting one.
+        copy = 1
+        while output_path in written:
+            copy += 1
+            output_path = output_path.with_name(f"{title} ({copy}).md")
+        written.add(output_path)
         output_path.parent.mkdir(parents=True, exist_ok=True)
 
         with open(output_path, "w", encoding="utf-8") as out:

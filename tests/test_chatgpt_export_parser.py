@@ -36,6 +36,10 @@ class ParseCategoriesTests(unittest.TestCase):
             parser.parse_categories('{"Food": ["pasta"]}'), {"Food": ["pasta"]}
         )
 
+    def test_a_non_string_category_name_is_a_tool_error(self) -> None:
+        with self.assertRaises(ToolError):
+            parser.parse_categories({1: ["x"]})
+
     def test_bad_shapes_are_tool_errors(self) -> None:
         for bad in ("not json", '{"Food": 1}', '["a"]', {"Food": [1]}, '{"Food": "x"}'):
             with self.subTest(bad=bad), self.assertRaises(ToolError):
@@ -102,6 +106,23 @@ class ParseChatExportTests(unittest.TestCase):
                 with self.subTest(categories=categories), self.assertRaises(ToolError):
                     parser.parse_chat_export(source, Path(tmp, "out"), categories)
             self.assertFalse(Path(tmp, "out").exists())
+
+    def test_conversations_with_the_same_title_are_both_kept(self) -> None:
+        chat = {"title": "Same", "create_time": 1_700_000_000, "mapping": {}}
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp, "export.json")
+            source.write_text(json.dumps([chat, chat]), encoding="utf-8")
+            parser.parse_chat_export(source, Path(tmp, "out"))
+            names = sorted(p.name for p in Path(tmp, "out").rglob("*.md"))
+        self.assertEqual(names, ["Same (2).md", "Same.md"])
+
+    def test_a_truncated_export_is_a_tool_error(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp, "export.json")
+            source.write_text('[{"title": ', encoding="utf-8")
+            with self.assertRaises(ToolError) as ctx:
+                parser.parse_chat_export(source, Path(tmp, "out"))
+        self.assertIn("export.json", str(ctx.exception))
 
     def test_accepts_the_conversations_wrapper(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
