@@ -337,6 +337,7 @@ class FakeVirsh:
         self.calls: list[list[str]] = []
         self.xml, self.state, self.defined = xml, state, defined
         self.undefine_fails = False
+        self.blklist_fails = False
         self.others = {"other": ""}
 
     def __call__(self, command: list, **_: object) -> mock.Mock:
@@ -361,6 +362,8 @@ class FakeVirsh:
             return mock.Mock(
                 returncode=0, stdout="vm0\n" + "\n".join(self.others) + "\n", stderr=""
             )
+        if verb == "domblklist" and self.blklist_fails:
+            raise ToolError("virsh domblklist failed")
         if verb == "domblklist":
             listing = self.others.get(command[2], "")
             header = " Type   Device   Target   Source\n" + "-" * 40 + "\n"
@@ -392,6 +395,54 @@ class SafetyTests(unittest.TestCase):
                 with self.assertRaises(ToolError):
                     libvirt.create_disks(xml, [1, 1])
             self.assertFalse(first.exists())
+
+    def test_a_failed_qemu_img_removes_its_partial_file_and_keeps_existing_disks(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            kept, made, broken = (
+                Path(tmp, n) for n in ("k.qcow2", "m.qcow2", "b.qcow2")
+            )
+            kept.touch()
+            xml = (
+                "<domain><devices>"
+                + "".join(
+                    f'<disk device="disk"><source file="{p}"/></disk>'
+                    for p in (kept, made, broken)
+                )
+                + "</devices></domain>"
+            )
+
+            def fake_run(command: list, **_: object) -> mock.Mock:
+                Path(command[4]).touch()  # qemu-img leaves a file even when it fails
+                if Path(command[4]) == broken:
+                    raise ToolError("qemu-img failed")
+                return mock.Mock()
+
+            with mock.patch.object(libvirt, "run", fake_run):
+                with self.assertRaises(ToolError):
+                    libvirt.create_disks(xml, [1, 1, 1])
+            self.assertTrue(kept.exists())
+            self.assertFalse(made.exists())
+            self.assertFalse(broken.exists())
+
+    def test_a_disk_reached_through_a_symlink_still_counts_as_shared(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            real = Path(tmp, "a.qcow2")
+            real.touch()
+            link = Path(tmp, "link.qcow2")
+            link.symlink_to(real)
+
+            def fake_run(command: list, **_: object) -> mock.Mock:
+                if command[1] == "list":
+                    return mock.Mock(stdout="vm0\nother\n")
+                return mock.Mock(
+                    stdout=f" Type Device Target Source\n---\n file disk vda {link}\n"
+                )
+
+            with mock.patch.object(libvirt, "run", fake_run):
+                shared = libvirt.disks_used_by_others("vm0", [real])
+        self.assertEqual(shared, {real})
 
     def test_an_uninspectable_domain_stops_the_disk_deletion(self) -> None:
         def fake_run(command: list, **_: object) -> mock.Mock:
@@ -478,6 +529,17 @@ class DestroyTests(unittest.TestCase):
             self.assertFalse(own.exists())
             self.assertTrue(shared.exists(), "another domain uses it")
             self.assertTrue(iso.exists(), "ISOs are never deleted")
+
+    def test_an_uninspectable_domain_aborts_before_anything_is_changed(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            own, _, _, xml = self.two_disks(tmp)
+            fake = FakeVirsh(xml=xml, state="running")
+            fake.blklist_fails = True
+            with self.assertRaises(ToolError):
+                self.destroy(fake, True)
+            self.assertNotIn("destroy", fake.verbs())
+            self.assertNotIn("undefine", fake.verbs())
+            self.assertTrue(own.exists())
 
     def test_a_failed_delete_is_reported_after_the_rest(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

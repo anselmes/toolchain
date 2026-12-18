@@ -272,6 +272,15 @@ def disk_images(xml: str) -> list[Path]:
     ]
 
 
+def remove_images(images: Sequence[Path]) -> None:
+    """Delete rollback leftovers; a file that cannot be removed is reported, not raised."""
+    for image in images:
+        try:
+            image.unlink(missing_ok=True)
+        except OSError as error:
+            LOG.error("could not remove %s: %s", image, error)
+
+
 def create_disks(xml: str, sizes_gb: Sequence[int]) -> list[Path]:
     """Create the qcow2 disks the XML references; return the ones this call created.
 
@@ -293,12 +302,12 @@ def create_disks(xml: str, sizes_gb: Sequence[int]) -> list[Path]:
                 LOG.info("Reusing disk %s", path)
                 continue
             path.parent.mkdir(parents=True, exist_ok=True)
-            run(["qemu-img", "create", "-f", "qcow2", path, f"{size}G"])
+            # Track it first: a failed qemu-img can leave a partial file behind.
             created.append(path)
+            run(["qemu-img", "create", "-f", "qcow2", path, f"{size}G"])
     except (ToolError, OSError):
         # Do not leave half a set of images behind to block the next attempt.
-        for path in created:
-            path.unlink(missing_ok=True)
+        remove_images(created)
         raise
     return created
 
@@ -478,14 +487,15 @@ def domain_exists(name: str) -> bool:
 def disks_used_by_others(name: str, images: Sequence[Path]) -> set[Path]:
     """The ``images`` that a domain other than ``name`` also lists as a disk source."""
     others = run(["virsh", "list", "--all", "--name"], capture=True).stdout.split()
-    wanted, shared = {str(image) for image in images}, set()
+    wanted = {image.resolve(): image for image in images}
+    shared: set[Path] = set()
     for other in (domain for domain in others if domain != name):
         # Fail closed: when another domain cannot be inspected, its disks might be shared.
         listing = run(["virsh", "domblklist", other, "--details"], capture=True).stdout
         for line in listing.splitlines()[2:]:
             fields = line.split(None, 3)
-            if len(fields) == 4 and fields[3].strip() in wanted:
-                shared.add(Path(fields[3].strip()))
+            if len(fields) == 4 and Path(fields[3].strip()).resolve() in wanted:
+                shared.add(wanted[Path(fields[3].strip()).resolve()])
     return shared
 
 
@@ -502,6 +512,9 @@ def destroy(name: str, delete_disks: bool = False) -> None:
     if delete_disks:
         # Read the paths before undefining: the definition is the only record of them.
         images = disk_images(run(["virsh", "dumpxml", name], capture=True).stdout)
+    # Decide what may be deleted before changing anything: when another domain cannot be
+    # inspected this stops with the VM still defined, so the command can simply be retried.
+    shared = disks_used_by_others(name, images) if delete_disks else set()
     if run(["virsh", "domstate", name], capture=True).stdout.strip() != "shut off":
         run(["virsh", "destroy", name])
     run(["virsh", "undefine", "--nvram", name])
@@ -511,7 +524,6 @@ def destroy(name: str, delete_disks: bool = False) -> None:
     if not delete_disks:
         LOG.info("its disk images were kept")
         return
-    shared = disks_used_by_others(name, images)
     failed: list[str] = []
     for image in images:
         if image in shared:
@@ -613,10 +625,9 @@ def cli(argv: Sequence[str] | None) -> int:
                 definition = Path(scratch) / f"{name}.xml"
                 definition.write_text(xml, encoding="utf-8")
                 run(["virsh", "define", "--file", definition])
-        except ToolError:
+        except (ToolError, OSError):
             # Do not leave images behind for a VM that was never defined.
-            for image in created:
-                image.unlink(missing_ok=True)
+            remove_images(created)
             raise
         if opts.no_start:
             LOG.info("VM defined; start it with `virsh start %s`", name)
