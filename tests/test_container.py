@@ -60,6 +60,29 @@ class ContainerTests(unittest.TestCase):
         self.assertNotIn("--push", cmd)
         self.assertNotIn("r/o/web:latest", cmd)
 
+    def test_default_source_normalizes_remotes(self) -> None:
+        for remote, expected in [
+            ("git@github.com:o/r.git\n", "https://github.com/o/r"),
+            ("https://github.com/o/r.git\n", "https://github.com/o/r"),
+        ]:
+            with mock.patch(
+                "tools.container.run",
+                return_value=mock.Mock(stdout=remote, returncode=0),
+            ):
+                self.assertEqual(container.default_source(), expected)
+        with mock.patch(
+            "tools.container.run", return_value=mock.Mock(stdout="", returncode=1)
+        ):
+            self.assertEqual(container.default_source(), "")
+
+    def test_local_build_needs_no_repository(self) -> None:
+        image = container.Image("web", Path("Dockerfile.web"))
+        cmd = container.build_command(
+            image, "", "dev", ["linux/arm64"], "", "GPL-3.0", "", Path(), True, False
+        )
+        self.assertIn("web:dev", cmd)
+        self.assertFalse(any("image.source" in part for part in cmd))
+
     def test_image_digest(self) -> None:
         with mock.patch(
             "tools.container.run", return_value=mock.Mock(stdout="sha256:abc\n")

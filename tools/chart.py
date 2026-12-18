@@ -29,6 +29,8 @@ from tools.common import (
 
 LOG = logging.getLogger("toolchain.chart")
 _PACKAGED = re.compile(r"saved it to:\s*(?P<path>\S+)")
+_PUSHED = re.compile(r"Pushed:\s*(?P<ref>\S+)")
+_DIGEST = re.compile(r"Digest:\s*(?P<digest>sha256:[0-9a-f]+)")
 
 
 @dataclass(frozen=True)
@@ -52,6 +54,26 @@ def discover(directory: Path) -> list[str]:
     return sorted(
         child.name for child in directory.iterdir() if (child / "Chart.yaml").is_file()
     )
+
+
+def discover_groups(root: Path = Path()) -> dict[str, dict]:
+    """Groups for a repository with no config: each non-hidden directory holding charts."""
+    groups: dict[str, dict] = {}
+    for child in sorted(root.iterdir()):
+        if child.is_dir() and not child.name.startswith(".") and discover(child):
+            groups[child.name] = {"path": child.name}
+    return groups
+
+
+def push_and_reference(package: Path, target: str) -> str:
+    """Push ``package`` and return the immutable ``<chart>@<digest>`` reference helm reports."""
+    result = run(["helm", "push", package, target], capture=True)
+    pushed, digest = _PUSHED.search(result.stdout), _DIGEST.search(result.stdout)
+    if pushed is None or digest is None:
+        raise ToolError(
+            f"could not read the pushed reference and digest from helm for {package}"
+        )
+    return f"{pushed.group('ref').rsplit(':', 1)[0]}@{digest.group('digest')}"
 
 
 def plan(
@@ -148,6 +170,13 @@ def parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
         help="skip `helm template`",
     )
     parser.add_argument(
+        "--no-sign",
+        dest="sign",
+        action="store_false",
+        default=None,
+        help="do not cosign pushed charts",
+    )
+    parser.add_argument(
         "--output-dir",
         type=Path,
         help="keep packages here instead of a temporary directory",
@@ -160,18 +189,21 @@ def cli(argv: Sequence[str] | None) -> int:
     configure_logging(args.verbose)
     config = load_config(args.config)
     settings = Settings("chart", config)
-    groups = config.get("groups")
-    if not isinstance(groups, dict) or not groups:
-        raise ToolError("no chart groups configured: add a `groups` object to --config")
+    groups = config.get("groups") or discover_groups()
+    if not groups:
+        raise ToolError(
+            "no charts found: run from a directory of <group>/<chart>/Chart.yaml, or add `groups` to --config"
+        )
     template = settings.get("template", args.template, default=True, cast=to_bool)
     upload = settings.get("upload", args.upload, default=False, cast=to_bool)
+    sign = settings.get("sign", args.sign, default=True, cast=to_bool)
     registry = (
         settings.get("registry", args.registry)
         if upload
         else args.registry or settings.config.get("registry", "")
     )
     refs = plan(groups, config.get("exclude", []), args.group, args.chart)
-    require_commands("helm")
+    require_commands("helm", *(["cosign"] if upload and sign else []))
 
     with tempfile.TemporaryDirectory() as scratch:
         output_dir = args.output_dir or Path(scratch)
@@ -179,7 +211,13 @@ def cli(argv: Sequence[str] | None) -> int:
         packages = [(ref, build(ref, output_dir, template)) for ref in refs]
         if upload:
             for ref, package in packages:
-                run(["helm", "push", package, push_target(registry, ref.push_path)])
+                pushed = push_and_reference(
+                    package, push_target(registry, ref.push_path)
+                )
+                if sign:
+                    # Sign the digest, not a mutable tag, so the signature covers exactly what was pushed.
+                    LOG.info("Signing %s", pushed)
+                    run(["cosign", "sign", "--yes", pushed])
     LOG.info(
         "Processed %d chart(s)%s", len(packages), " and pushed them" if upload else ""
     )

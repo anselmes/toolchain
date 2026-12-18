@@ -82,6 +82,23 @@ def default_tag() -> str:
     return re.sub(r"-(\d+)-g", r"+\1.g", described)
 
 
+def default_source() -> str:
+    """HTTPS URL of the ``origin`` remote, or an empty string outside a repository."""
+    result = run(["git", "remote", "get-url", "origin"], capture=True, check=False)
+    url = result.stdout.strip()
+    if result.returncode != 0 or not url:
+        return ""
+    ssh = re.fullmatch(r"git@([^:]+):(.+?)(?:\.git)?", url)
+    if ssh:
+        return f"https://{ssh.group(1)}/{ssh.group(2)}"
+    return re.sub(r"\.git$", "", url)
+
+
+def image_reference(repository: str, name: str) -> str:
+    """``<repository>/<name>``, or just ``<name>`` for a local-only build."""
+    return f"{repository}/{name}" if repository else name
+
+
 def revision() -> str:
     result = run(["git", "rev-parse", "HEAD"], capture=True, check=False)
     return result.stdout.strip() if result.returncode == 0 else ""
@@ -120,7 +137,7 @@ def build_command(
     push: bool,
 ) -> list[str]:
     """The ``docker buildx build`` argv for one image."""
-    reference = f"{repository}/{image.name}"
+    reference = image_reference(repository, image.name)
     metadata = {
         "org.opencontainers.image.description": image.name,
         "org.opencontainers.image.licenses": licenses,
@@ -140,6 +157,8 @@ def build_command(
     if latest:
         command += ["--tag", f"{reference}:latest"]
     for key, value in metadata.items():
+        if not value:
+            continue
         command += [
             "--label",
             f"{key}={value}",
@@ -216,8 +235,13 @@ def cli(argv: Sequence[str] | None) -> int:
     args = parse_args(argv)
     configure_logging(args.verbose)
     settings = Settings("container", load_config(args.config))
-    repository = settings.get("repository", args.repository).rstrip("/")
-    source = settings.get("source", args.source)
+    upload = settings.get("upload", args.upload, default=False, cast=to_bool)
+    repository = settings.get("repository", args.repository, default="").rstrip("/")
+    if upload and not repository:
+        raise ToolError(
+            "repository is required to push: pass --repository, set TOOLCHAIN_CONTAINER_REPOSITORY, or add it to --config"
+        )
+    source = settings.get("source", args.source, default=None) or default_source()
     licenses = settings.get("licenses", args.licenses, default=DEFAULT_LICENSES)
     platforms = args.platform or settings.get(
         "platforms", default=DEFAULT_PLATFORMS, cast=to_list
@@ -227,7 +251,6 @@ def cli(argv: Sequence[str] | None) -> int:
             "dockerfile_dir", args.dockerfile_dir, default=DEFAULT_DOCKERFILE_DIR
         )
     )
-    upload = settings.get("upload", args.upload, default=False, cast=to_bool)
     sign = settings.get("sign", args.sign, default=True, cast=to_bool)
     latest = settings.get("latest", args.latest, default=True, cast=to_bool)
     images = select_images(directory, args.dockerfiles, args.image)
@@ -257,7 +280,7 @@ def cli(argv: Sequence[str] | None) -> int:
             )
         )
         if upload and sign:
-            reference = f"{repository}/{image.name}"
+            reference = image_reference(repository, image.name)
             # Sign the digest, not a mutable tag, so the signature covers exactly what was pushed.
             signed = f"{reference}@{image_digest(f'{reference}:{tag}')}"
             LOG.info("Signing %s", signed)

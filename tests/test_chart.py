@@ -56,6 +56,30 @@ class PlanTests(unittest.TestCase):
         self.assertEqual(chart.push_target("oci://r/charts/", ""), "oci://r/charts")
 
 
+class DiscoverGroupsTests(unittest.TestCase):
+    def test_groups_come_from_directories_holding_charts(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            make_chart(root, "service", "a")
+            make_chart(root, "cluster", "b")
+            (root / "docs").mkdir()
+            make_chart(root, ".hidden", "c")
+            self.assertEqual(list(chart.discover_groups(root)), ["cluster", "service"])
+
+
+class PushTests(unittest.TestCase):
+    def test_reference_is_pinned_to_the_digest(self) -> None:
+        out = "Pushed: r/charts/web:1.2.3\nDigest: sha256:" + "a" * 64 + "\n"
+        with mock.patch("tools.chart.run", return_value=mock.Mock(stdout=out)):
+            self.assertEqual(
+                chart.push_and_reference(Path("web-1.2.3.tgz"), "oci://r/charts"),
+                "r/charts/web@sha256:" + "a" * 64,
+            )
+        with mock.patch("tools.chart.run", return_value=mock.Mock(stdout="")):
+            with self.assertRaises(ToolError):
+                chart.push_and_reference(Path("x.tgz"), "oci://r")
+
+
 class BuildTests(unittest.TestCase):
     def test_build_runs_helm_steps(self) -> None:
         ref = chart.ChartRef("g", "n", Path("g/n"), "g")
