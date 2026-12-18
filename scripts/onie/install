@@ -14,9 +14,13 @@ export LANG=C
 export LANGUAGE=C
 export LC_ALL=C
 
-ROOTFS="$1"
-DEV="$2"
-OS="ubuntu:-$3"
+ROOTFS="${1:-}"
+DEV="${2:-}"
+if [[ -z ${ROOTFS} || -z ${DEV} ]]; then
+  echo "usage: install ROOTFS DEV [OS] [ARCH]" >&2
+  exit 2
+fi
+OS="${3:-ubuntu}"
 ARCH="${ARCH:-${4:-$(dpkg --print-architecture)}}"
 
 # source installer: helpers sit next to this script in the unpacked payload
@@ -74,7 +78,7 @@ mountpoint -q "${ROOTFS}/tmp/installer" || sudo -E mount --bind "${INSTALLER_DIR
 extract_rootfs "${ROOTFS}"
 
 # chroot
-sudo chroot "${ROOTFS}" /usr/bin/env ARCH="${ARCH}" OS="${OS}" DEV="${DEV}" bash -l <<EOF
+sudo chroot "${ROOTFS}" /usr/bin/env SCRIPTSDIR=/tmp ARCH="${ARCH}" OS="${OS}" DEV="${DEV}" bash -l <<EOF
   export DEBCONF_NONINTERACTIVE_SEEN=true
   export DEBIAN_FRONTEND=noninteractive
   export LANG=C
@@ -102,7 +106,8 @@ sudo chroot "${ROOTFS}" /usr/bin/env ARCH="${ARCH}" OS="${OS}" DEV="${DEV}" bash
   sed -i 's/# - zsh/- zsh/g' /var/lib/cloud/seed/nocloud/user-data
 
   # cleanup
-  rm -rf /tmp/*
+  # keep /tmp/installer: it is bind-mounted from the host payload
+  find /tmp -mindepth 1 -maxdepth 1 ! -name installer -exec rm -rf {} +
   history -c
 EOF
 
