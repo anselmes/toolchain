@@ -43,21 +43,33 @@ def check_pair(cert: Path, key: Path) -> None:
 
 
 def generate(
-    directory: Path, ca: str, intermediate: str, signing_config: str, profile: str
+    config_dir: Path,
+    output_dir: Path,
+    ca: str,
+    intermediate: str,
+    signing_config: str,
+    profile: str,
 ) -> None:
-    """Create the root CA, then the intermediate CA signed by it, inside ``directory``."""
+    """Create the root CA, then the intermediate CA signed by it.
+
+    The cfssl JSON inputs are read from ``config_dir``; every key, certificate and request is
+    written to ``output_dir``.
+    """
+    config_dir, output_dir = config_dir.resolve(), output_dir.resolve()
     root = run(
-        ["cfssl", "gencert", "-initca", f"{ca}.json"], capture=True, cwd=directory
+        ["cfssl", "gencert", "-initca", config_dir / f"{ca}.json"],
+        capture=True,
+        cwd=output_dir,
     ).stdout
-    run(["cfssljson", "-bare", ca, "-"], input_text=root, cwd=directory)
-    check_pair(directory / f"{ca}.pem", directory / f"{ca}-key.pem")
+    run(["cfssljson", "-bare", ca, "-"], input_text=root, cwd=output_dir)
+    check_pair(output_dir / f"{ca}.pem", output_dir / f"{ca}-key.pem")
 
     inter = run(
-        ["cfssl", "gencert", "-initca", f"{intermediate}.json"],
+        ["cfssl", "gencert", "-initca", config_dir / f"{intermediate}.json"],
         capture=True,
-        cwd=directory,
+        cwd=output_dir,
     ).stdout
-    run(["cfssljson", "-bare", intermediate, "-"], input_text=inter, cwd=directory)
+    run(["cfssljson", "-bare", intermediate, "-"], input_text=inter, cwd=output_dir)
     signed = run(
         [
             "cfssl",
@@ -67,16 +79,19 @@ def generate(
             "-ca-key",
             f"{ca}-key.pem",
             "-config",
-            signing_config,
+            config_dir / signing_config,
             "-profile",
             profile,
             f"{intermediate}.csr",
         ],
         capture=True,
-        cwd=directory,
+        cwd=output_dir,
     ).stdout
-    run(["cfssljson", "-bare", intermediate], input_text=signed, cwd=directory)
-    check_pair(directory / f"{intermediate}.pem", directory / f"{intermediate}-key.pem")
+    run(["cfssljson", "-bare", intermediate], input_text=signed, cwd=output_dir)
+    check_pair(
+        output_dir / f"{intermediate}.pem", output_dir / f"{intermediate}-key.pem"
+    )
+    LOG.info("Certificates and keys written to %s", output_dir)
 
 
 def cli(argv: Sequence[str] | None) -> int:
@@ -88,7 +103,7 @@ def cli(argv: Sequence[str] | None) -> int:
     )
     parser.add_argument(
         "--output-dir",
-        help=f"certificate root directory to create (default {DEFAULT_OUTPUT_DIR})",
+        help=f"where keys and certificates are written; created if missing (default {DEFAULT_OUTPUT_DIR})",
     )
     parser.add_argument("--ca", help="root CA name; reads <name>.json (default ca)")
     parser.add_argument(
@@ -107,11 +122,11 @@ def cli(argv: Sequence[str] | None) -> int:
     require_commands("cfssl", "cfssljson", "openssl")
     if not config_dir.is_dir():
         raise ToolError(f"config directory not found: {config_dir}")
-    Path(s.get("output_dir", opts.output_dir, default=DEFAULT_OUTPUT_DIR)).mkdir(
-        parents=True, exist_ok=True
-    )
+    output_dir = Path(s.get("output_dir", opts.output_dir, default=DEFAULT_OUTPUT_DIR))
+    output_dir.mkdir(parents=True, exist_ok=True)
     generate(
         config_dir,
+        output_dir,
         s.get("ca", opts.ca, default="ca"),
         s.get("intermediate", opts.intermediate, default="intermediate-ca"),
         s.get("signing_config", opts.signing_config, default="cfssl.json"),

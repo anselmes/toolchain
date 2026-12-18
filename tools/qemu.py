@@ -7,8 +7,10 @@ Arguments for QEMU itself go after ``--`` (for example ``qemu disk.img -- -vnc :
 
 import argparse
 import logging
+import os
 import platform
 import shutil
+import signal
 import subprocess  # nosec B404 - argument lists only, never a shell
 import sys
 import tempfile
@@ -66,15 +68,21 @@ def host_os() -> str:
 
 
 def accel_supported(binary: str, accel: str) -> bool:
-    """Whether ``binary -accel help`` lists ``accel``."""
+    """Whether ``binary -accel help`` lists ``accel``; a failing probe is logged at DEBUG."""
     if shutil.which(binary) is None:
         return False
     result = run([binary, "-accel", "help"], capture=True, check=False)
+    if result.returncode != 0:
+        LOG.warning("%s -accel help failed; assuming no %s support", binary, accel)
+        return False
     return accel in result.stdout.split()
 
 
 def default_accel(target: str, os_name: str, host: str, supported: bool = True) -> str:
-    """hvf on macOS and kvm on Linux when the target matches the host; otherwise tcg."""
+    """hvf on macOS and kvm on Linux when the target matches the host; otherwise tcg.
+
+    Falls back to tcg, with a warning, when the wanted accelerator is not available.
+    """
     if target != host:
         return "tcg"
     wanted = {"macos": "hvf", "linux": "kvm"}.get(os_name, "tcg")
@@ -84,14 +92,24 @@ def default_accel(target: str, os_name: str, host: str, supported: bool = True) 
     return wanted
 
 
-def network_args(types: Sequence[str]) -> list[str]:
-    """``-device``/``-netdev`` pairs, one per requested network (default: user)."""
+def network_args(types: Sequence[str], bridge_if: str = "") -> list[str]:
+    """``-device``/``-netdev`` pairs, one per requested network (default: user).
+
+    ``bridge`` networking needs the host interface in ``bridge_if``.
+    """
     args: list[str] = []
     for index, kind in enumerate(types or ["user"]):
         backend = NETDEVS.get(kind)
         if backend is None:
-            LOG.warning("Unknown network type %s, using user mode", kind)
-            backend = NETDEVS["user"]
+            raise ToolError(
+                f"unknown network type {kind!r} (use {', '.join(sorted(NETDEVS))})"
+            )
+        if kind == "bridge":
+            if not bridge_if:
+                raise ToolError(
+                    "bridge networking needs a host interface: pass --bridge-if (for example en0)"
+                )
+            backend = f"{backend},ifname={bridge_if}"
         args += [
             "-device",
             f"virtio-net-pci,netdev=net{index}",
@@ -110,10 +128,12 @@ def common_args(
     vm_uuid: str,
     tpm_ppi: bool = True,
     nographic: bool = False,
+    bridge_if: str = "",
 ) -> list[str]:
     """Arguments shared by every architecture.
 
-    ``tpm_ppi=False`` drops the TPM's PPI region, which Apple's Hypervisor.framework rejects.
+    ``tpm_ppi=False`` drops the TPM's PPI region, which Apple's Hypervisor.framework rejects
+    (arm64 and riscv64 only; x86_64 keeps it).
     ``nographic=True`` opens no window: the guest console and the QEMU monitor share the terminal.
     """
     args = ["-m", str(memory)]
@@ -137,11 +157,15 @@ def common_args(
             "-drive",
             f"id=hd0,if=none,format=raw,file={disk}",
         ]
-    return args + ["-uuid", vm_uuid] + network_args(nets)
+    return args + ["-uuid", vm_uuid] + network_args(nets, bridge_if)
 
 
 def find_firmware(arch: str, binary: str) -> Path | None:
-    """UEFI firmware shipped with the QEMU install (arm64 only); other targets boot QEMU's built-in one."""
+    """UEFI firmware installed alongside QEMU or by the distribution (arm64 only).
+
+    Looks next to the QEMU binary, then in ``/usr/share/qemu`` and ``/usr/share/AAVMF``. Other
+    targets boot QEMU's built-in firmware.
+    """
     if arch != "arm64":
         return None
     roots = [Path("/usr/share/qemu"), Path("/usr/share/AAVMF")]
@@ -170,9 +194,23 @@ def resolve_bios(
     itb = uboot / RISCV_ITB if arch == "riscv64" else None
     if spl.is_file() and (itb is None or itb.is_file()):
         return spl, itb
+    if itb is not None and spl.is_file() != itb.is_file():
+        LOG.warning(
+            "U-Boot build in %s is incomplete (need both %s and %s)",
+            uboot,
+            spl.name,
+            itb.name,
+        )
     firmware = find_firmware(arch, binary)
     if firmware is None:
-        LOG.info("No U-Boot or bundled firmware found; using QEMU's built-in firmware")
+        if arch == "arm64":
+            # The arm64 virt machine has no built-in UEFI, so the VM will not boot.
+            LOG.warning(
+                "No U-Boot or UEFI firmware found for arm64; the VM will not boot. "
+                "Pass --bios or install QEMU's edk2 firmware."
+            )
+        else:
+            LOG.info("No U-Boot or UEFI firmware found; using QEMU's built-in firmware")
     return firmware, None
 
 
@@ -202,29 +240,48 @@ def build_command(
 
 
 class Tpm:
-    """A swtpm daemon in a temporary directory, stopped on exit."""
+    """A swtpm daemon in a temporary directory; ``stop`` is safe to call at any point."""
 
     def __init__(self) -> None:
+        self.directory: Path | None = None
+        self.socket: Path | None = None
+        self.pid_file: Path | None = None
+
+    def start(self) -> Path:
+        """Start swtpm and return its state directory."""
         self.directory = Path(tempfile.mkdtemp(prefix="qemu-tpm-"))
         self.socket = self.directory / "swtpm.sock"
         self.pid_file = self.directory / "swtpm.pid"
-
-    def start(self) -> None:
         LOG.info("Starting swtpm in %s", self.directory)
-        run([
+        try:
+            run([
       "swtpm", "socket", "--daemon", "--tpm2", "--tpmstate", f"dir={self.directory}",
       "--ctrl", f"type=unixio,path={self.socket}", "--pid", f"file={self.pid_file}",
     ])  # fmt: skip
-        for _ in range(TPM_SOCKET_TIMEOUT_S * 10):
-            if self.socket.exists():
-                return
-            time.sleep(0.1)
-        raise ToolError(f"TPM socket not ready after {TPM_SOCKET_TIMEOUT_S} seconds")
+            for _ in range(TPM_SOCKET_TIMEOUT_S * 10):
+                if self.socket.exists():
+                    return self.directory
+                time.sleep(0.1)
+            raise ToolError(
+                f"TPM socket not ready after {TPM_SOCKET_TIMEOUT_S} seconds"
+            )
+        except ToolError:
+            self.stop()
+            raise
 
     def stop(self) -> None:
-        if self.pid_file.exists():
-            run(["kill", self.pid_file.read_text().strip()], check=False, quiet=True)
-        shutil.rmtree(self.directory, ignore_errors=True)
+        """Terminate the daemon and remove its state; repeated calls do nothing."""
+        if self.pid_file is not None and self.pid_file.exists():
+            text = self.pid_file.read_text(encoding="utf-8").strip()
+            try:
+                os.kill(int(text), signal.SIGTERM)
+            except ProcessLookupError:
+                pass  # already gone
+            except (ValueError, OSError) as error:
+                LOG.warning("could not stop swtpm (pid %r): %s", text, error)
+        if self.directory is not None:
+            shutil.rmtree(self.directory, ignore_errors=True)
+        self.directory = self.socket = self.pid_file = None
 
 
 def parse_args(argv: Sequence[str] | None) -> tuple[argparse.Namespace, list[str]]:
@@ -249,7 +306,8 @@ def parse_args(argv: Sequence[str] | None) -> tuple[argparse.Namespace, list[str
     )
     parser.add_argument(
         "--bios",
-        help="firmware to boot; 'none' uses QEMU's built-in (default: built U-Boot, else bundled UEFI)",
+        help="firmware to boot; 'none' uses QEMU's built-in (default: built U-Boot, else UEFI "
+        "found on the host, else QEMU's built-in)",
     )
     parser.add_argument(
         "--uboot-dir", help=f"U-Boot tree (default {DEFAULT_UBOOT_DIR})"
@@ -273,6 +331,10 @@ def parse_args(argv: Sequence[str] | None) -> tuple[argparse.Namespace, list[str
         default=[],
         choices=sorted(NETDEVS),
         help="network type (repeatable)",
+    )
+    parser.add_argument(
+        "--bridge-if",
+        help="host interface for --net bridge, e.g. en0",
     )
     parser.add_argument(
         "--nographic",
@@ -314,7 +376,6 @@ def cli(argv: Sequence[str] | None) -> int:
     bios, itb = resolve_bios(
         arch, binary, settings.get("bios", args.bios, default=None), uboot
     )
-    cpu = settings.get("cpu", args.cpu, default="host" if arch == host else "max")
     memory = settings.get("memory", args.memory, default=DEFAULT_MEMORY_MB, cast=int)
     use_tpm = settings.get("tpm", args.tpm, default=True, cast=to_bool)
     nographic = settings.get("nographic", args.nographic, default=False, cast=to_bool)
@@ -323,11 +384,18 @@ def cli(argv: Sequence[str] | None) -> int:
         default=[],
         cast=lambda v: v if isinstance(v, list) else str(v).split(","),
     )
+    bridge_if = settings.get("bridge_if", args.bridge_if, default="")
+    wanted_accel = {"macos": "hvf", "linux": "kvm"}.get(host_os(), "tcg")
     accel = settings.get("accel", args.accel, default="") or default_accel(
         arch,
         host_os(),
         host,
-        accel_supported(binary, {"macos": "hvf", "linux": "kvm"}.get(host_os(), "tcg")),
+        # Only a target that matches the host can use hvf or kvm, so only then is a probe needed.
+        arch != host or accel_supported(binary, wanted_accel),
+    )
+    # `host` needs hardware acceleration; under tcg QEMU rejects it.
+    cpu = settings.get(
+        "cpu", args.cpu, default="host" if accel in ("hvf", "kvm") else "max"
     )
 
     require_commands(binary, *(["swtpm"] if use_tpm else []))
@@ -335,25 +403,31 @@ def cli(argv: Sequence[str] | None) -> int:
         if not path.is_file():
             raise ToolError(f"file not found: {path}")
 
+    network_args(nets, bridge_if)  # reject a bad network before anything is started
     tpm = Tpm() if use_tpm else None
     try:
-        if tpm:
-            tpm.start()
+        tpm_dir = tpm.start() if tpm else None
         shared = common_args(
             arch,
             memory,
             args.disk,
             nets,
-            tpm.directory if tpm else None,
+            tpm_dir,
             str(uuid.uuid4()),
             tpm_ppi=accel != "hvf",
             nographic=nographic,
+            bridge_if=bridge_if,
         )
         command = build_command(arch, bios, cpu, accel, shared, extra, itb)
         LOG.info("Launching %s VM (accel=%s)", arch, accel)
-        return subprocess.run(
+        code = subprocess.run(
             [str(part) for part in command], check=False
         ).returncode  # nosec B603
+        if code < 0:
+            # Killed by a signal: report it the way a shell does.
+            LOG.error("QEMU was killed by signal %d", -code)
+            return 128 - code
+        return code
     finally:
         if tpm:
             tpm.stop()

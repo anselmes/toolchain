@@ -110,15 +110,19 @@ def cli(argv: Sequence[str] | None) -> int:
     name = s.get("name", opts.name, default=DEFAULT_NAME)
     user = s.get("user", opts.user, default=DEFAULT_USER)
     require_commands("docker")
-    if run(["docker", "info"], capture=True, check=False).returncode != 0:
-        raise ToolError("Docker daemon is not running")
+    info = run(["docker", "info"], capture=True, check=False)
+    if info.returncode != 0:
+        detail = (info.stderr or "").strip().splitlines()
+        raise ToolError(
+            f"cannot use Docker: {detail[-1] if detail else 'the daemon is not running'}"
+        )
 
     if opts.init:
         if is_running(name):
             LOG.warning("Sandbox %s is already running", name)
         else:
             if exists(name):
-                run(["docker", "container", "rm", name], capture=True, check=False)
+                run(["docker", "container", "rm", name], capture=True)
             workspace = (
                 Path(s.get("workspace", opts.workspace, default=str(Path.cwd())))
                 .expanduser()
@@ -175,7 +179,7 @@ def cli(argv: Sequence[str] | None) -> int:
         if not exists(name):
             LOG.warning("No sandbox container to clean up")
         else:
-            run(["docker", "container", "stop", name], capture=True, check=False)
+            run(["docker", "container", "stop", name], capture=True)
             LOG.info("Sandbox cleaned up")
     return 0
 

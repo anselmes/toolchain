@@ -87,6 +87,16 @@ def cli(argv: Sequence[str] | None) -> int:
             "esptool not found on PATH (install it with `uv tool install esptool`)"
         )
     command = flash_command(esptool, opts.device, project_name(cmake), resolved)
+    # Check the images before esptool starts resetting the board.
+    missing = [
+        image
+        for image in command
+        if image.startswith("build/") and not (opts.project_dir / image).is_file()
+    ]
+    if missing:
+        raise ToolError(
+            f"build output missing in {opts.project_dir}: {', '.join(missing)}; build the project first"
+        )
     LOG.info("Flashing %s to %s", opts.project_dir, opts.device)
     run(command, cwd=opts.project_dir)
     return 0

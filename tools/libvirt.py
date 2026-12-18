@@ -1,8 +1,10 @@
 # SPDX-License-Identifier: GPL-3.0
 # Copyright (c) 2026 Schubert Anselme <schubert@anselm.es>
-"""Create (or print the XML of) a libvirt VM with virt-install and macOS vmnet networking."""
+"""Define and start a libvirt VM with virt-install, or print its XML; NICs via --interface and --vmnet."""
 
 import argparse
+import html
+import ipaddress
 import logging
 import random
 import re
@@ -34,12 +36,12 @@ DEFAULT_GRAPHICS = "none"
 DEFAULT_VIRT_TYPE = "hvf"
 DEFAULT_OS_VARIANT = "ubuntu24.04"
 DEFAULT_TCP_ADDRESS = "127.0.0.1"
-MAC_PREFIX = "54:54:00"  # locally administered
+MAC_PREFIX = "52:54:00"  # the QEMU/libvirt prefix; locally administered, unicast
 VMNET_MODES = ("shared", "host", "bridged", "none")
 VMNET_BACKENDS = {
     "shared": "vmnet-shared",
     "host": "vmnet-host",
-    "bridged": "vmnet-bridge",
+    "bridged": "vmnet-bridged",
 }
 
 
@@ -49,26 +51,39 @@ def generate_mac(rng: random.Random | None = None) -> str:
     return f"{MAC_PREFIX}:{rng.randrange(256):02x}:{rng.randrange(256):02x}:{rng.randrange(256):02x}"
 
 
+def is_macos() -> bool:
+    """vmnet is Apple's framework, so only macOS can use it."""
+    return sys.platform == "darwin"
+
+
 def default_vmnet() -> str:
-    """vmnet is Apple's framework: on by default on macOS, off (user-mode NIC) elsewhere."""
-    return "shared" if sys.platform == "darwin" else "none"
+    """On by default on macOS; elsewhere off, which gives a user-mode NIC."""
+    return "shared" if is_macos() else "none"
 
 
-def qemu_networks(vmnet: str, local: bool, public: bool, macs: dict[str, str]) -> str:
+def qemu_networks(
+    vmnet: str,
+    local: bool,
+    public: bool,
+    macs: dict[str, str],
+    bridge_if: str = "",
+) -> str:
     """The ``-netdev``/``-device`` string for the management NIC and the optional vmnet extras.
 
-    ``vmnet="none"`` uses QEMU user-mode networking, which needs no privileges.
+    ``vmnet="none"`` uses QEMU user-mode networking, which needs no privileges. Bridged
+    networking (``--vmnet bridged`` and ``--public``) needs the host interface in ``bridge_if``.
     """
     if vmnet not in VMNET_MODES:
         raise ToolError(f"unknown vmnet mode {vmnet!r} (use {', '.join(VMNET_MODES)})")
     if vmnet == "none":
         if local or public:
             raise ToolError(
-                "--local and --public need vmnet; do not combine with --vmnet none"
+                "--local and --public need vmnet, but vmnet is off here "
+                f"(--vmnet none{'' if is_macos() else '; vmnet exists only on macOS'})"
             )
         parts = [("user", "mgmt", macs["shared"])]
     else:
-        if sys.platform != "darwin":
+        if not is_macos():
             raise ToolError(
                 f"--vmnet {vmnet} is only available on macOS; use --vmnet none"
             )
@@ -76,16 +91,27 @@ def qemu_networks(vmnet: str, local: bool, public: bool, macs: dict[str, str]) -
     if local:
         parts.append(("vmnet-host", "local", macs["local"]))
     if public:
-        parts.append(("vmnet-bridge", "public", macs["public"]))
+        parts.append(("vmnet-bridged", "public", macs["public"]))
+    if any(backend == "vmnet-bridged" for backend, _, _ in parts) and not bridge_if:
+        raise ToolError(
+            "bridged networking needs a host interface: pass --bridge-if (for example en0)"
+        )
     return " ".join(
-        f"-netdev {backend},id={ident} -device virtio-net-device,netdev={ident},mac={mac}"
+        f"-netdev {backend},id={ident}"
+        f"{f',ifname={bridge_if}' if backend == 'vmnet-bridged' else ''} "
+        f"-device virtio-net-device,netdev={ident},mac={mac}"
         for backend, ident, mac in parts
     )
 
 
+INTERFACE_KINDS = ("udp", "network", "bridge", "user")
+_MAC = re.compile(r"[0-9a-f]{2}(:[0-9a-f]{2}){5}", re.IGNORECASE)
+_NAME = re.compile(r"[A-Za-z0-9_.:-]+")
+
+
 @dataclass(frozen=True)
 class Interface:
-    """One libvirt ``<interface>`` added to the domain."""
+    """One libvirt ``<interface>``; construction rejects values libvirt would refuse."""
 
     kind: str
     mac: str
@@ -96,26 +122,51 @@ class Interface:
     port: int = 0
     local_port: int = 0
 
-
-INTERFACE_KINDS = ("udp", "network", "bridge", "user")
+    def __post_init__(self) -> None:
+        if self.kind not in INTERFACE_KINDS:
+            raise ToolError(
+                f"unknown interface type {self.kind!r} (use {', '.join(INTERFACE_KINDS)})"
+            )
+        if not _MAC.fullmatch(self.mac):
+            raise ToolError(f"invalid MAC address {self.mac!r}")
+        if not _NAME.fullmatch(self.model):
+            raise ToolError(f"invalid interface model {self.model!r}")
+        if self.boot is not None and self.boot < 1:
+            raise ToolError(f"boot order must be 1 or more, got {self.boot}")
+        if self.kind == "udp":
+            for port in (self.port, self.local_port):
+                if not 1 <= port <= 65535:
+                    raise ToolError(f"udp port {port} is outside 1-65535")
+            try:
+                ipaddress.ip_address(self.address)
+            except ValueError as error:
+                raise ToolError(f"invalid udp address {self.address!r}") from error
+        elif self.kind in ("network", "bridge"):
+            if not _NAME.fullmatch(self.source):
+                raise ToolError(f"invalid {self.kind} name {self.source!r}")
 
 
 def parse_interface(spec: str, rng: random.Random | None = None) -> Interface:
     """Parse ``TYPE[,POSITIONAL...][,key=value...]``.
 
     ``udp,PORT,LOCAL``, ``network,NAME``, ``bridge,NAME`` and ``user``; the keys ``mac``,
-    ``model``, ``boot`` and (udp) ``address`` are optional.
+    ``model`` and ``boot`` (and ``address`` for udp) are optional.
     """
     kind, *tokens = [token.strip() for token in spec.split(",")]
+    positional = [token for token in tokens if "=" not in token]
+    pairs = [tuple(token.split("=", 1)) for token in tokens if "=" in token]
+    keys = dict(pairs)
+    if len(keys) != len(pairs):
+        raise ToolError(f"duplicate key in interface {spec!r}")
+    unknown = set(keys) - {"mac", "model", "boot", "address"}
+    if unknown:
+        raise ToolError(f"unknown interface key(s) {sorted(unknown)} in {spec!r}")
     if kind not in INTERFACE_KINDS:
         raise ToolError(
             f"unknown interface type {kind!r} in {spec!r} (use {', '.join(INTERFACE_KINDS)})"
         )
-    positional = [token for token in tokens if "=" not in token]
-    keys = dict(token.split("=", 1) for token in tokens if "=" in token)
-    unknown = set(keys) - {"mac", "model", "boot", "address"}
-    if unknown:
-        raise ToolError(f"unknown interface key(s) {sorted(unknown)} in {spec!r}")
+    if "address" in keys and kind != "udp":
+        raise ToolError(f"address= only applies to udp interfaces, in {spec!r}")
     wanted = {"udp": 2, "network": 1, "bridge": 1, "user": 0}[kind]
     if len(positional) != wanted:
         raise ToolError(
@@ -140,19 +191,23 @@ def parse_interface(spec: str, rng: random.Random | None = None) -> Interface:
 
 def interface_xml(iface: Interface) -> str:
     """The ``<interface>`` element, laid out like the working examples."""
+
+    def attr(value: object) -> str:
+        return html.escape(str(value), quote=True)
+
     lines = [
-        f'    <interface type="{iface.kind}">',
-        f'      <mac address="{iface.mac}"/>',
+        f'    <interface type="{attr(iface.kind)}">',
+        f'      <mac address="{attr(iface.mac)}"/>',
     ]
     if iface.kind == "udp":
         lines += [
-            f'      <source address="{iface.address}" port="{iface.port}">',
-            f'        <local address="{iface.address}" port="{iface.local_port}"/>',
+            f'      <source address="{attr(iface.address)}" port="{iface.port}">',
+            f'        <local address="{attr(iface.address)}" port="{iface.local_port}"/>',
             "      </source>",
         ]
     elif iface.kind in ("network", "bridge"):
-        lines.append(f'      <source {iface.kind}="{iface.source}"/>')
-    lines.append(f'      <model type="{iface.model}"/>')
+        lines.append(f'      <source {iface.kind}="{attr(iface.source)}"/>')
+    lines.append(f'      <model type="{attr(iface.model)}"/>')
     if iface.boot is not None:
         lines.append(f'      <boot order="{iface.boot}"/>')
     lines.append("    </interface>")
@@ -163,12 +218,17 @@ def add_interfaces(xml: str, interfaces: Sequence[Interface]) -> str:
     """Insert the interfaces, in order, at the end of ``<devices>``."""
     if not interfaces:
         return xml
+    macs = [iface.mac.lower() for iface in interfaces]
+    if len(set(macs)) != len(macs):
+        raise ToolError("two --interface entries share a MAC address")
+    if "</devices>" not in xml:
+        raise ToolError("the domain XML has no <devices> section to add interfaces to")
     block = "".join(interface_xml(iface) for iface in interfaces)
     return xml.replace("</devices>", block + "  </devices>", 1)
 
 
 QEMU_NAMESPACE = "http://libvirt.org/schemas/domain/qemu/1.0"
-# QEMU >= 11 on Apple's Hypervisor.framework rejects the TPM's PPI region (HV_BAD_ARGUMENT).
+# Recent QEMU on Apple's Hypervisor.framework rejects the TPM's PPI region (HV_BAD_ARGUMENT).
 TPM_OVERRIDE = """  <qemu:override>
     <qemu:device alias="tpm0">
       <qemu:frontend>
@@ -183,6 +243,8 @@ def add_tpm_override(xml: str) -> str:
     """Disable the TPM's PPI so the VM starts under hvf; a no-op when already present."""
     if "<qemu:override>" in xml:
         return xml
+    if "</domain>" not in xml:
+        raise ToolError("the domain XML has no </domain> to add the TPM override to")
     # virt-install declares the namespace on <qemu:commandline>, which does not cover a sibling
     # <qemu:override>, so it must be declared on <domain> itself.
     if not re.search(r"<domain\b[^>]*\sxmlns:qemu=", xml):
@@ -190,26 +252,61 @@ def add_tpm_override(xml: str) -> str:
     return xml.replace("</domain>", TPM_OVERRIDE + "</domain>", 1)
 
 
-def disk_images(xml: str) -> list[Path]:
-    """File paths of the domain's hard disks, in order."""
+def _disk_elements(xml: str) -> list[ElementTree.Element]:
     root = ElementTree.fromstring(
         xml
     )  # nosec B314 - virt-install output, not untrusted input
+    return root.findall("./devices/disk[@device='disk']")
+
+
+def disk_images(xml: str) -> list[Path]:
+    """File paths of the domain's hard disks, in order (block devices are not listed)."""
     return [
         Path(source.attrib["file"])
-        for disk in root.findall("./devices/disk[@device='disk']")
+        for disk in _disk_elements(xml)
         if (source := disk.find("source")) is not None and "file" in source.attrib
     ]
 
 
-def create_disks(xml: str, sizes_gb: Sequence[int]) -> None:
-    """Create any qcow2 disk the XML references but that does not exist yet."""
-    for path, size in zip(disk_images(xml), sizes_gb, strict=False):
+def create_disks(xml: str, sizes_gb: Sequence[int]) -> list[Path]:
+    """Create the qcow2 disks the XML references; return the ones this call created.
+
+    An image that already exists is reused as is, whatever its size.
+    """
+    elements, images = _disk_elements(xml), disk_images(xml)
+    if len(images) != len(elements):
+        raise ToolError(
+            "the domain has disks that are not image files, which this tool cannot create"
+        )
+    if len(images) != len(sizes_gb):
+        raise ToolError(
+            f"the domain has {len(images)} disk(s) but {len(sizes_gb)} size(s) were given"
+        )
+    created: list[Path] = []
+    for path, size in zip(images, sizes_gb, strict=True):
         if path.exists():
             LOG.info("Reusing disk %s", path)
             continue
         path.parent.mkdir(parents=True, exist_ok=True)
         run(["qemu-img", "create", "-f", "qcow2", path, f"{size}G"])
+        created.append(path)
+    return created
+
+
+def check_main_disk(xml: str, name: str) -> None:
+    """Fail when virt-install had to rename the main disk because ``<name>.qcow2`` exists.
+
+    Otherwise a VM recreated after ``--destroy`` would get a second image next to the kept one.
+    """
+    images = disk_images(xml)
+    if not images:
+        return
+    expected = images[0].parent / f"{name}.qcow2"
+    if images[0] != expected and expected.exists():
+        raise ToolError(
+            f"{expected} already exists (kept by an earlier --destroy); reuse it by deleting "
+            "it first with `--destroy --delete-disks`, or pick another --name"
+        )
 
 
 def build_command(
@@ -227,7 +324,7 @@ def build_command(
             raise ToolError(
                 f"seed ISO not found: {seed_iso} (pass a prebuilt NoCloud ISO with volume label cidata)"
             )
-        # Stays attached on every boot, so an unchanged seed keeps its instance-id.
+        # Kept attached on every boot (read-only) so cloud-init always sees the same seed.
         disks += ["--disk", f"path={seed_iso},device=cdrom,bus=scsi,readonly=on"]
     command = [
     "virt-install", f"--virt-type={settings['virt_type']}", f"--name={settings['name']}", f"--osinfo={settings['os_variant']}",
@@ -248,7 +345,7 @@ def build_command(
       "--xml", f"./devices/interface/source/@port={opts.tcp_port}",
     ]  # fmt: skip
     command.append(
-        f"--qemu-commandline=-M highmem=on {qemu_networks(str(settings.get('vmnet', default_vmnet())), opts.local, opts.public, macs)}"
+        f"--qemu-commandline=-M highmem=on {qemu_networks(str(settings.get('vmnet', default_vmnet())), opts.local, opts.public, macs, str(settings.get('bridge_if') or ''))}"
     )
     # --dry-run stops virt-install creating storage.
     command += ["--dry-run", "--print-xml"]
@@ -295,7 +392,11 @@ def parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
         default=[],
         metavar="SPEC",
         help="add a NIC (repeatable): udp,PORT,LOCAL | network,NAME | bridge,NAME | user, "
-        "then optional mac=, model=, boot=N, address=",
+        "then optional mac=, model=, boot=N (and address= for udp)",
+    )
+    parser.add_argument(
+        "--bridge-if",
+        help="host interface for bridged networking (--vmnet bridged, --public), e.g. en0",
     )
     parser.add_argument(
         "--tcp",
@@ -345,37 +446,85 @@ def parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
     return parser.parse_args(argv)
 
 
-def destroy_commands(name: str) -> list[list[str]]:
-    """virsh commands that stop ``name`` and undefine it together with its UEFI NVRAM."""
-    return [
-        ["virsh", "destroy", name],
-        ["virsh", "undefine", "--nvram", name],
-    ]
+_VM_NAME = re.compile(r"[A-Za-z0-9_.-]+")
+
+
+def domain_exists(name: str) -> bool:
+    """Whether libvirt knows a domain called ``name``.
+
+    Only virsh's "not found" answer means absent; any other failure (libvirtd down, wrong
+    connection, permissions) raises instead of looking like a free name.
+    """
+    result = run(["virsh", "dominfo", name], capture=True, check=False)
+    if result.returncode == 0:
+        return True
+    error = (result.stderr or "").strip().lower()
+    if "failed to get domain" in error or "domain not found" in error:
+        return False
+    raise ToolError(f"cannot query libvirt about {name}: {error or 'virsh failed'}")
+
+
+def disks_used_by_others(name: str, images: Sequence[Path]) -> set[Path]:
+    """The ``images`` that a domain other than ``name`` also lists as a disk source."""
+    others = run(["virsh", "list", "--all", "--name"], capture=True).stdout.split()
+    wanted, shared = {str(image) for image in images}, set()
+    for other in (domain for domain in others if domain != name):
+        listing = run(
+            ["virsh", "domblklist", other, "--details"], capture=True, check=False
+        ).stdout
+        for line in listing.splitlines()[2:]:
+            fields = line.split(None, 3)
+            if len(fields) == 4 and fields[3].strip() in wanted:
+                shared.add(Path(fields[3].strip()))
+    return shared
 
 
 def destroy(name: str, delete_disks: bool = False) -> None:
-    """Remove the VM; a VM that is not running is not an error.
+    """Stop and undefine the VM with its NVRAM; keep its disk images unless ``delete_disks``.
 
-    Disk images are kept unless ``delete_disks`` is set; installer and seed ISOs are never deleted.
+    The domain is stopped first and only undefined once that worked, so a VM that is still
+    running never loses its disks. Disks another domain uses, and installer or seed ISOs, are
+    never deleted.
     """
+    if not domain_exists(name):
+        raise ToolError(f"domain {name} does not exist")
     images: list[Path] = []
     if delete_disks:
         # Read the paths before undefining: the definition is the only record of them.
         images = disk_images(run(["virsh", "dumpxml", name], capture=True).stdout)
-    stop, undefine = destroy_commands(name)
-    run(stop, capture=True, check=False)
-    run(undefine)
+    if run(["virsh", "domstate", name], capture=True).stdout.strip() != "shut off":
+        run(["virsh", "destroy", name])
+    run(["virsh", "undefine", "--nvram", name])
+    if domain_exists(name):
+        raise ToolError(f"domain {name} is still defined after undefine")
+    LOG.info("VM %s removed", name)
+    if not delete_disks:
+        LOG.info("its disk images were kept")
+        return
+    shared = disks_used_by_others(name, images)
+    failed: list[str] = []
     for image in images:
-        image.unlink(missing_ok=True)
-        LOG.info("deleted %s", image)
-    LOG.info(
-        "VM %s removed%s", name, "" if delete_disks else "; its disk images were kept"
-    )
+        if image in shared:
+            LOG.warning("kept %s: another domain uses it", image)
+            continue
+        try:
+            image.unlink(missing_ok=True)
+            LOG.info("deleted %s", image)
+        except OSError as error:
+            LOG.error("could not delete %s: %s", image, error)
+            failed.append(str(image))
+    if failed:
+        raise ToolError(
+            f"VM removed, but these disks could not be deleted: {', '.join(failed)}"
+        )
 
 
-def domain_exists(name: str) -> bool:
-    """Whether libvirt already knows a domain called ``name``."""
-    return run(["virsh", "dominfo", name], capture=True, check=False).returncode == 0
+def config_interfaces(config: dict[str, object]) -> list[str]:
+    """The ``interfaces`` list from the config file, which must hold strings."""
+    value = config.get("interfaces", [])
+    if not isinstance(value, list) or not all(isinstance(item, str) for item in value):
+        raise ToolError("config key 'interfaces' must be a list of strings")
+    return value
 
 
 def cli(argv: Sequence[str] | None) -> int:
@@ -395,33 +544,38 @@ def cli(argv: Sequence[str] | None) -> int:
         "virt_type": s.get("virt_type", opts.virt_type, default=DEFAULT_VIRT_TYPE),
         "os_variant": s.get("os_variant", opts.os_variant, default=DEFAULT_OS_VARIANT),
         "vmnet": s.get("vmnet", opts.vmnet, default=default_vmnet()),
+        "bridge_if": s.get("bridge_if", opts.bridge_if, default=""),
         "seed_iso": s.get("seed_iso", opts.seed_iso, default=None),
         "tcp_address": s.get(
             "tcp_address", opts.tcp_address, default=DEFAULT_TCP_ADDRESS
         ),
     }
+    name = str(resolved["name"])
+    if not _VM_NAME.fullmatch(name):
+        raise ToolError(
+            f"invalid VM name {name!r}: use letters, digits, '.', '_' and '-'"
+        )
     if opts.delete_disks and not opts.destroy:
         raise ToolError("--delete-disks only applies together with --destroy")
     if opts.destroy:
         require_commands("virsh")
-        destroy(resolved["name"], opts.delete_disks)
+        destroy(name, opts.delete_disks)
         return 0
-    specs = [*opts.interface, *s.config.get("interfaces", [])]
+    specs = [*opts.interface, *config_interfaces(s.config)]
     interfaces = [parse_interface(spec) for spec in specs]
     macs = {key: generate_mac() for key in ("shared", "local", "public", "tcp")}
     command = build_command(opts, resolved, macs)
     require_commands(
         "virt-install", *([] if opts.print is not None else ["virsh", "qemu-img"])
     )
-    if opts.print is None and domain_exists(resolved["name"]):
+    if opts.print is None and domain_exists(name):
         raise ToolError(
-            f"domain {resolved['name']} already exists; remove it with "
-            f"`--destroy --name {resolved['name']}` (add --delete-disks to drop its disks) "
-            "or pick another --name"
+            f"domain {name} already exists; remove it with `--destroy --name {name}` "
+            "(add --delete-disks to drop its disks) or pick another --name"
         )
     LOG.info(
         "VM %s: %s CPUs, %s MB, %s GB disk",
-        resolved["name"],
+        name,
         resolved["cpu_count"],
         resolved["mem_size"],
         resolved["disk_size"],
@@ -429,7 +583,7 @@ def cli(argv: Sequence[str] | None) -> int:
 
     xml = run(command, capture=True).stdout
     xml = add_interfaces(xml, interfaces)
-    if not opts.no_tpm:
+    if not opts.no_tpm and "<tpm" in xml:
         xml = add_tpm_override(xml)
 
     if opts.print:
@@ -442,15 +596,28 @@ def cli(argv: Sequence[str] | None) -> int:
     elif opts.print is not None:
         sys.stdout.write(xml)
     else:
-        create_disks(xml, [resolved["disk_size"], *opts.add_disk])
-        with tempfile.TemporaryDirectory() as scratch:
-            definition = Path(scratch) / f"{resolved['name']}.xml"
-            definition.write_text(xml, encoding="utf-8")
-            run(["virsh", "define", "--file", definition])
+        check_main_disk(xml, name)
+        created = create_disks(xml, [resolved["disk_size"], *opts.add_disk])
+        try:
+            with tempfile.TemporaryDirectory() as scratch:
+                definition = Path(scratch) / f"{name}.xml"
+                definition.write_text(xml, encoding="utf-8")
+                run(["virsh", "define", "--file", definition])
+        except ToolError:
+            # Do not leave images behind for a VM that was never defined.
+            for image in created:
+                image.unlink(missing_ok=True)
+            raise
         if opts.no_start:
-            LOG.info("VM defined; start it with `virsh start %s`", resolved["name"])
+            LOG.info("VM defined; start it with `virsh start %s`", name)
         else:
-            run(["virsh", "start", resolved["name"]])
+            try:
+                run(["virsh", "start", name])
+            except ToolError as error:
+                raise ToolError(
+                    f"{error}; the domain is defined but not running: fix the cause and "
+                    f"`virsh start {name}`, or remove it with `--destroy --name {name}`"
+                ) from error
     return 0
 
 
