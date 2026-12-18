@@ -1,13 +1,22 @@
-#!/usr/bin/env python3
-
 # SPDX-License-Identifier: GPL-3.0
 # Copyright (c) 2025 Schubert Anselme <schubert@anselm.es>
+
+"""Convert a ChatGPT export (conversations.json) into categorised Markdown files."""
 
 import argparse
 import json
 import re
+from collections.abc import Sequence
 from datetime import datetime
 from pathlib import Path
+
+from tools.common import (
+    Settings,
+    add_common_arguments,
+    configure_logging,
+    entrypoint,
+    load_config,
+)
 
 KEYWORDS = {
     "Networking": ["BGP", "WireGuard", "routing", "switch", "interface"],
@@ -20,10 +29,12 @@ KEYWORDS = {
 }
 
 
-def infer_category(title, message_texts):
+def infer_category(
+    title: str, message_texts: list[str], keywords: dict[str, list[str]] = KEYWORDS
+) -> str:
     content = title.lower() + " " + " ".join(message_texts).lower()
-    for category, keywords in KEYWORDS.items():
-        if any(kw.lower() in content for kw in keywords):
+    for category, words in keywords.items():
+        if any(kw.lower() in content for kw in words):
             return category
     return "General"
 
@@ -33,7 +44,9 @@ def sanitize_filename(name: str) -> str:
     return name[:100]
 
 
-def parse_chat_export(input_path: Path, output_dir: Path):
+def parse_chat_export(
+    input_path: Path, output_dir: Path, keywords: dict[str, list[str]] = KEYWORDS
+) -> None:
     with open(input_path, "r", encoding="utf-8") as f:
         data = json.load(f)
 
@@ -62,7 +75,7 @@ def parse_chat_export(input_path: Path, output_dir: Path):
         month = dt.strftime("%B")  # "January", "February", etc.
         date_str = dt.strftime("%Y-%m-%d %H:%M:%S")
 
-        category = infer_category(title, content_texts)
+        category = infer_category(title, content_texts, keywords)
         output_path = output_dir / year / month / category / f"{title}.md"
         output_path.parent.mkdir(parents=True, exist_ok=True)
 
@@ -85,17 +98,26 @@ def parse_chat_export(input_path: Path, output_dir: Path):
                             out.write(f"{prefix}\n\n{text.strip()}\n\n---\n\n")
 
 
-if __name__ == "__main__":
-    parser = argparse.ArgumentParser(
-        description="Convert ChatGPT export JSON to Markdown files."
-    )
-    parser.add_argument("--input", required=True, help="Path to conversations.json")
+def cli(argv: Sequence[str] | None) -> int:
+    parser = argparse.ArgumentParser(prog="chatgpt-export-parser", description=__doc__)
+    add_common_arguments(parser)
     parser.add_argument(
-        "--output", required=True, help="Directory to write markdown files"
+        "--input", required=True, type=Path, help="Path to conversations.json"
     )
+    parser.add_argument(
+        "--output", required=True, type=Path, help="Directory to write markdown files"
+    )
+    args = parser.parse_args(argv)
+    configure_logging(args.verbose)
+    settings = Settings("chatgpt-export-parser", load_config(args.config))
+    keywords = settings.get("categories", default=KEYWORDS, cast=dict)
+    parse_chat_export(
+        args.input.expanduser().resolve(), args.output.expanduser().resolve(), keywords
+    )
+    return 0
 
-    args = parser.parse_args()
-    input_path = Path(args.input).expanduser().resolve()
-    output_dir = Path(args.output).expanduser().resolve()
 
-    parse_chat_export(input_path, output_dir)
+main = entrypoint(cli)
+
+if __name__ == "__main__":
+    raise SystemExit(main())

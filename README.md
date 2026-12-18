@@ -61,20 +61,20 @@ This repository provides a complete development toolchain with:
 - [`scripts/install/rust.sh`](scripts/install/rust.sh) - Rust toolchain setup
 - [`scripts/install/swift.sh`](scripts/install/swift.sh) - Swift toolchain setup
 
-### Cluster Management
+### Python tools
 
-- [`tools/bootstrap/bootstrap-kind`](tools/bootstrap/bootstrap-kind) - Bootstrap Kind cluster
-- [`tools/bootstrap/bootstrap-minikube`](tools/bootstrap/bootstrap-minikube) - Bootstrap Minikube cluster
-- [`tools/bootstrap/bootstrap-cluster`](tools/bootstrap/bootstrap-cluster) - Bootstrap K0s cluster
+Developer tools are a stdlib-only [uv](https://docs.astral.sh/uv/) project (`pyproject.toml`, modules in [`tools/`](tools/)). Run them with `uv run <tool> --help`.
 
-### Security and Certificates
+| Tool                                        | Purpose                                                      |
+| ------------------------------------------- | ------------------------------------------------------------ |
+| `chart`                                     | Lint, package and push Helm charts (groups declared in JSON) |
+| `container`                                 | Build, push and cosign multi-arch images                     |
+| `qemu`, `libvirt`, `sandbox`                | VM and sandbox helpers                                       |
+| `genca`                                     | Root and intermediate CA with cfssl                          |
+| `flash-esp`                                 | Flash an ESP32 build                                         |
+| `git-resign-stack`, `chatgpt-export-parser` | Repository and export utilities                              |
 
-- [`tools/gencert`](tools/gencert) - Generate SSL certificates with CFSSL
-- [`scripts/gencert.sh`](scripts/gencert.sh) - Certificate generation utilities
-
-### Hardware Development
-
-- [`tools/flash-esp`](tools/flash-esp) - Flash ESP32 devices
+Every tool resolves settings as: CLI flag, then `TOOLCHAIN_<TOOL>_<KEY>` environment variable, then `--config file.json`, then a neutral default. Convert YAML first with `yq -o=json`. Examples: [`hack/`](hack/). Run the tests with `make test`.
 
 ### Utilities
 
