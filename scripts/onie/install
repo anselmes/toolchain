@@ -97,7 +97,7 @@ sudo chroot "${ROOTFS}" /usr/bin/env SCRIPTSDIR=/tmp ARCH="${ARCH}" OS="${OS}" D
   update-initramfs -u
 
   # install grub
-  install_grub_efi "${DEV}" "${OS}" "${ARCH}"
+  install_grub_efi "${OS}" "${ARCH}"
 
   # configure cloud-init
   sed -i "s/instance-id:.*/instance-id: $(uuidgen)/" /var/lib/cloud/seed/nocloud/meta-data
