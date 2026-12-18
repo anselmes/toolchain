@@ -32,7 +32,7 @@ This repository provides a complete development toolchain with:
 
 ### Using Dev Container
 
-1. Open the repository in VS Code
+1. Open the repository in Visual Studio Code
 2. When prompted, click "Reopen in Container"
 3. The environment will be automatically configured
 
@@ -86,7 +86,7 @@ This repository provides a complete development toolchain with:
 
 ### Development Environment
 
-- **Devcontainer**: Fully configured development environment with VS Code extensions
+- **Devcontainer**: Fully configured development environment with Visual Studio Code extensions
 - **Shell Setup**: Oh My Zsh configuration with custom aliases and environment
 - **Tool Installation**: Automated installation of development tools and binaries
 
