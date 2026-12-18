@@ -106,12 +106,17 @@ def stack_branches_from_gh() -> list[str]:
         raise ResignError(
             f"gh stack view failed; pass branches or --pattern:\n{result.stderr.strip()}"
         )
-    stack = json.loads(result.stdout)
-    return [
-        b["name"]
-        for b in stack["branches"]
-        if not b.get("isMerged") and not b.get("isQueued")
-    ]
+    try:
+        stack = json.loads(result.stdout)
+        return [
+            b["name"]
+            for b in stack["branches"]
+            if not b.get("isMerged") and not b.get("isQueued")
+        ]
+    except (json.JSONDecodeError, KeyError, TypeError, AttributeError) as error:
+        raise ResignError(
+            f"could not read the stack from `gh stack view --json` ({error!r}); pass branches or --pattern"
+        ) from error
 
 
 def remote_branches_matching(remote: str, pattern: str) -> list[str]:

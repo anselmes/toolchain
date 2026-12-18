@@ -140,7 +140,14 @@ class ParseChatExportTests(unittest.TestCase):
     def test_exports_of_the_wrong_shape_or_encoding_are_tool_errors(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             source = Path(tmp, "export.json")
-            for content in (b'"x"', b"3", b'{"conversations": 1}', b"\xff\xfe\x00"):
+            for content in (
+                b'"x"',
+                b"3",
+                b'["not a chat"]',
+                b"null",
+                b'{"conversations": 1}',
+                b"\xff\xfe\x00",
+            ):
                 source.write_bytes(content)
                 with self.subTest(content=content), self.assertRaises(ToolError):
                     parser.parse_chat_export(source, Path(tmp, "out"))

@@ -105,9 +105,9 @@ def parse_chat_export(
         ) from error
 
     chats = data.get("conversations") if isinstance(data, dict) else data
-    if not isinstance(chats, list):
+    if not isinstance(chats, list) or not all(isinstance(chat, dict) for chat in chats):
         raise ToolError(
-            f"{input_path} must hold a list of conversations or an object with a "
+            f"{input_path} must hold a list of conversation objects or an object with a "
             "'conversations' list"
         )
 

@@ -114,6 +114,28 @@ class ConfirmTests(unittest.TestCase):
                     self.assertFalse(resign.confirm("?"))
 
 
+class StackFromGhTests(unittest.TestCase):
+    def read(self, stdout: str) -> list[str]:
+        result = mock.Mock(returncode=0, stdout=stdout, stderr="")
+        with (
+            mock.patch.object(resign.shutil, "which", return_value="/usr/bin/gh"),
+            mock.patch.object(resign, "_run", return_value=result),
+        ):
+            return resign.stack_branches_from_gh()
+
+    def test_merged_and_queued_branches_are_skipped(self) -> None:
+        text = (
+            '{"branches": [{"name": "a", "isMerged": true}, {"name": "b"},'
+            ' {"name": "c", "isQueued": true}]}'
+        )
+        self.assertEqual(self.read(text), ["b"])
+
+    def test_malformed_output_is_a_resign_error(self) -> None:
+        for text in ("not json", "{}", '{"branches": [1]}', "[]"):
+            with self.subTest(text=text), self.assertRaises(resign.ResignError):
+                self.read(text)
+
+
 class PushTests(unittest.TestCase):
     def test_a_rejected_push_names_what_is_pushed_and_what_is_left(self) -> None:
         branches = [
