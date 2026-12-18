@@ -9,6 +9,7 @@ import re
 from collections.abc import Sequence
 from datetime import datetime
 from pathlib import Path
+from typing import Any
 
 from tools.common import (
     Settings,
@@ -36,8 +37,7 @@ def infer_category(
     keywords: dict[str, list[str]] | None = None,
 ) -> str:
     """Return the first category whose keywords appear in the title or messages."""
-    if keywords is None:
-        keywords = KEYWORDS
+    keywords = parse_categories(KEYWORDS if keywords is None else keywords)
     content = title.lower() + " " + " ".join(message_texts).lower()
     for category, words in keywords.items():
         if any(kw.lower() in content for kw in words):
@@ -57,6 +57,23 @@ def safe_directory(name: str) -> str:
     if cleaned in ("", ".", ".."):
         raise ToolError(f"category {name!r} is not usable as a directory name")
     return cleaned
+
+
+def parse_categories(value: Any) -> dict[str, list[str]]:
+    """Validate a category map; a JSON string (from the environment) is parsed first."""
+    if isinstance(value, str):
+        try:
+            value = json.loads(value)
+        except json.JSONDecodeError as error:
+            raise ToolError(f"categories is not valid JSON: {error}") from error
+    if not isinstance(value, dict) or not all(
+        isinstance(words, list) and all(isinstance(word, str) for word in words)
+        for words in value.values()
+    ):
+        raise ToolError(
+            'categories must map each name to a list of words, e.g. {"Food": ["pasta"]}'
+        )
+    return value
 
 
 def parse_chat_export(
@@ -133,7 +150,7 @@ def cli(argv: Sequence[str] | None) -> int:
     args = parser.parse_args(argv)
     configure_logging(args.verbose)
     settings = Settings("chatgpt-export-parser", load_config(args.config))
-    keywords = settings.get("categories", default=KEYWORDS, cast=dict)
+    keywords = settings.get("categories", default=KEYWORDS, cast=parse_categories)
     parse_chat_export(
         args.input.expanduser().resolve(), args.output.expanduser().resolve(), keywords
     )

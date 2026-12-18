@@ -102,6 +102,18 @@ class GuardTests(RepoCase):
             resign.require_signing_key()
 
 
+class ConfirmTests(unittest.TestCase):
+    def test_yes_no_eof_and_interrupt(self) -> None:
+        for answer, expected in (("y\n", True), ("n\n", False), ("", False)):
+            with self.subTest(answer=answer):
+                with mock.patch("builtins.input", return_value=answer):
+                    self.assertEqual(resign.confirm("?"), expected)
+        for error in (EOFError, KeyboardInterrupt):
+            with self.subTest(error=error):
+                with mock.patch("builtins.input", side_effect=error):
+                    self.assertFalse(resign.confirm("?"))
+
+
 class RestoreTests(RepoCase):
     def test_branches_return_to_their_old_tips(self) -> None:
         self.push_branch("a")

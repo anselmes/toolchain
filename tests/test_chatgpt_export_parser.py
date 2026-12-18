@@ -30,6 +30,18 @@ class SanitizeFilenameTests(unittest.TestCase):
         self.assertEqual(len(parser.sanitize_filename("x" * 300)), 100)
 
 
+class ParseCategoriesTests(unittest.TestCase):
+    def test_a_json_string_from_the_environment_is_parsed(self) -> None:
+        self.assertEqual(
+            parser.parse_categories('{"Food": ["pasta"]}'), {"Food": ["pasta"]}
+        )
+
+    def test_bad_shapes_are_tool_errors(self) -> None:
+        for bad in ("not json", '{"Food": 1}', '["a"]', {"Food": [1]}, '{"Food": "x"}'):
+            with self.subTest(bad=bad), self.assertRaises(ToolError):
+                parser.parse_categories(bad)
+
+
 class ParseChatExportTests(unittest.TestCase):
     def test_writes_a_categorized_markdown_file(self) -> None:
         chat = {
