@@ -94,10 +94,11 @@ class ParseChatExportTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             source = Path(tmp, "export.json")
             source.write_text("[]", encoding="utf-8")
-            for categories in (
+            cases: list[dict[str, list[str]]] = [
                 {"a/b": ["x"], "a_b": ["y"]},
                 {"General_": [], "General?": []},
-            ):
+            ]
+            for categories in cases:
                 with self.subTest(categories=categories), self.assertRaises(ToolError):
                     parser.parse_chat_export(source, Path(tmp, "out"), categories)
             self.assertFalse(Path(tmp, "out").exists())
