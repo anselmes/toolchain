@@ -1,0 +1,64 @@
+# SPDX-License-Identifier: GPL-3.0
+# Copyright (c) 2026 Schubert Anselme <schubert@anselm.es>
+
+import tempfile
+import unittest
+from pathlib import Path
+
+from tools import container
+from tools.common import ToolError
+
+
+class ContainerTests(unittest.TestCase):
+    def test_image_name(self) -> None:
+        self.assertEqual(container.image_name(Path("x/Dockerfile.web")), "web")
+        with self.assertRaises(ToolError):
+            container.image_name(Path("Dockerfile"))
+
+    def test_select_images(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "Dockerfile.a").write_text("")
+            (root / "Dockerfile.b").write_text("")
+            self.assertEqual(
+                [i.name for i in container.select_images(root, [], [])], ["a", "b"]
+            )
+            self.assertEqual(
+                [i.name for i in container.select_images(root, [], ["b"])], ["b"]
+            )
+            self.assertEqual(
+                [
+                    i.name
+                    for i in container.select_images(root, [root / "Dockerfile.a"], [])
+                ],
+                ["a"],
+            )
+            with self.assertRaises(ToolError):
+                container.select_images(root, [], ["missing"])
+            with self.assertRaises(ToolError):
+                container.select_images(root / "nope", [], [])
+
+    def test_build_command(self) -> None:
+        image = container.Image("web", Path("build/image/Dockerfile.web"))
+        args = dict(
+            repository="r/o",
+            tag="1.0",
+            platforms=["linux/amd64", "linux/arm64"],
+            source="https://s",
+            licenses="GPL-3.0",
+            rev="abc",
+            context=Path(),
+        )
+        cmd = container.build_command(image, latest=True, push=True, **args)
+        self.assertIn("r/o/web:1.0", cmd)
+        self.assertIn("r/o/web:latest", cmd)
+        self.assertIn("--push", cmd)
+        self.assertEqual(cmd[cmd.index("--platform") + 1], "linux/amd64,linux/arm64")
+        self.assertIn("index,manifest:org.opencontainers.image.source=https://s", cmd)
+        cmd = container.build_command(image, latest=False, push=False, **args)
+        self.assertNotIn("--push", cmd)
+        self.assertNotIn("r/o/web:latest", cmd)
+
+
+if __name__ == "__main__":
+    unittest.main()

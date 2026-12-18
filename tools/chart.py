@@ -1,0 +1,192 @@
+# SPDX-License-Identifier: GPL-3.0
+# Copyright (c) 2026 Schubert Anselme <schubert@anselm.es>
+"""Build, lint, package and optionally push Helm charts.
+
+Charts are declared as groups in a JSON config; a group's push path is appended
+to the registry. A group without ``charts`` is auto-discovered (every
+sub-directory containing ``Chart.yaml``).
+"""
+
+import argparse
+import logging
+import re
+import tempfile
+from collections.abc import Sequence
+from dataclasses import dataclass
+from pathlib import Path
+
+from tools.common import (
+    Settings,
+    ToolError,
+    add_common_arguments,
+    configure_logging,
+    entrypoint,
+    load_config,
+    require_commands,
+    run,
+    to_bool,
+)
+
+LOG = logging.getLogger("toolchain.chart")
+_PACKAGED = re.compile(r"saved it to:\s*(?P<path>\S+)")
+
+
+@dataclass(frozen=True)
+class ChartRef:
+    """One chart to build: where it is and where it is pushed."""
+
+    group: str
+    name: str
+    path: Path
+    push_path: str
+
+    @property
+    def key(self) -> str:
+        return f"{self.group}/{self.name}"
+
+
+def discover(directory: Path) -> list[str]:
+    """Names of sub-directories of ``directory`` that contain a ``Chart.yaml``."""
+    if not directory.is_dir():
+        raise ToolError(f"chart directory not found: {directory}")
+    return sorted(
+        child.name for child in directory.iterdir() if (child / "Chart.yaml").is_file()
+    )
+
+
+def plan(
+    groups: dict[str, dict],
+    exclude: Sequence[str] = (),
+    only_groups: Sequence[str] = (),
+    only_charts: Sequence[str] = (),
+    root: Path = Path(),
+) -> list[ChartRef]:
+    """Resolve the config into the ordered list of charts to build."""
+    unknown = [name for name in only_groups if name not in groups]
+    if unknown:
+        raise ToolError(
+            f"unknown group(s): {', '.join(unknown)}; configured: {', '.join(groups) or 'none'}"
+        )
+    refs: list[ChartRef] = []
+    for group, spec in groups.items():
+        if only_groups and group not in only_groups:
+            continue
+        directory = root / spec.get("path", group)
+        names = spec.get("charts") or discover(directory)
+        push_path = str(spec.get("push_path", group)).strip("/")
+        for name in names:
+            ref = ChartRef(group, name, directory / name, push_path)
+            if ref.key in exclude or name in exclude:
+                LOG.info("Excluding %s", ref.key)
+                continue
+            if only_charts and ref.key not in only_charts:
+                continue
+            refs.append(ref)
+    missing = [key for key in only_charts if key not in {ref.key for ref in refs}]
+    if missing:
+        raise ToolError(f"chart(s) not found in config: {', '.join(missing)}")
+    if not refs:
+        raise ToolError("no charts selected")
+    return refs
+
+
+def push_target(registry: str, push_path: str) -> str:
+    """Registry URL for a group; an empty push path targets the registry root."""
+    return f"{registry.rstrip('/')}/{push_path}" if push_path else registry.rstrip("/")
+
+
+def build(ref: ChartRef, output_dir: Path, template: bool) -> Path:
+    """Update dependencies, lint, optionally template, and package one chart."""
+    LOG.info("Building %s", ref.key)
+    run(["helm", "dependency", "update", ref.path])
+    run(["helm", "lint", ref.path])
+    if template:
+        run(["helm", "template", ref.name, ref.path, "--include-crds"], quiet=True)
+    result = run(
+        ["helm", "package", ref.path, "--destination", output_dir], capture=True
+    )
+    match = _PACKAGED.search(result.stdout)
+    if match is None:
+        raise ToolError(f"could not find the package path in helm output for {ref.key}")
+    return Path(match.group("path"))
+
+
+def parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(prog="chart", description=__doc__.split("\n\n")[0])
+    add_common_arguments(parser)
+    parser.add_argument("--registry", help="OCI registry, e.g. oci://host/path")
+    parser.add_argument(
+        "--group",
+        action="append",
+        default=[],
+        help="build only this group (repeatable)",
+    )
+    parser.add_argument(
+        "--chart",
+        action="append",
+        default=[],
+        metavar="GROUP/NAME",
+        help="build only this chart (repeatable)",
+    )
+    parser.add_argument(
+        "--upload",
+        action="store_true",
+        default=None,
+        help="push packaged charts to the registry",
+    )
+    parser.add_argument(
+        "--template",
+        dest="template",
+        action="store_true",
+        default=None,
+        help="run `helm template` (default)",
+    )
+    parser.add_argument(
+        "--no-template",
+        dest="template",
+        action="store_false",
+        help="skip `helm template`",
+    )
+    parser.add_argument(
+        "--output-dir",
+        type=Path,
+        help="keep packages here instead of a temporary directory",
+    )
+    return parser.parse_args(argv)
+
+
+def cli(argv: Sequence[str] | None) -> int:
+    args = parse_args(argv)
+    configure_logging(args.verbose)
+    config = load_config(args.config)
+    settings = Settings("chart", config)
+    groups = config.get("groups")
+    if not isinstance(groups, dict) or not groups:
+        raise ToolError("no chart groups configured: add a `groups` object to --config")
+    template = settings.get("template", args.template, default=True, cast=to_bool)
+    upload = settings.get("upload", args.upload, default=False, cast=to_bool)
+    registry = (
+        settings.get("registry", args.registry)
+        if upload
+        else args.registry or settings.config.get("registry", "")
+    )
+    refs = plan(groups, config.get("exclude", []), args.group, args.chart)
+    require_commands("helm")
+
+    with tempfile.TemporaryDirectory() as scratch:
+        output_dir = args.output_dir or Path(scratch)
+        output_dir.mkdir(parents=True, exist_ok=True)
+        packages = [(ref, build(ref, output_dir, template)) for ref in refs]
+        if upload:
+            for ref, package in packages:
+                run(["helm", "push", package, push_target(registry, ref.push_path)])
+    LOG.info(
+        "Processed %d chart(s)%s", len(packages), " and pushed them" if upload else ""
+    )
+    return 0
+
+
+main = entrypoint(cli)
+
+if __name__ == "__main__":
+    raise SystemExit(main())

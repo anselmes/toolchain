@@ -1,0 +1,9 @@
+{
+  "repository": "ghcr.io/example",
+  "source": "https://example.com/source",
+  "licenses": "GPL-3.0",
+  "platforms": ["linux/amd64", "linux/arm64"],
+  "dockerfile_dir": "build/image",
+  "sign": true,
+  "latest": true
+}
