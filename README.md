@@ -73,15 +73,24 @@ Run a tool with `uv run <tool>`, for example `uv run chart --help`.
 
 ### Configuration
 
-Each setting resolves in this order: command-line flag, the `TOOLCHAIN_<TOOL>_<KEY>` environment
-variable, the `--config file.json` file, then a built-in default. Settings with no sensible default,
-such as a registry or repository, are required and produce an error when missing. Convert YAML to
-JSON first with `yq -o=json`. Examples are in [`hack/chart.json`](hack/chart.json) and
-[`hack/container.json`](hack/container.json).
+`--config` is always optional. Each setting resolves in this order: command-line flag, the
+`TOOLCHAIN_<TOOL>_<KEY>` environment variable, the `--config file.json` file, then a built-in
+default. The few settings with no default, such as the registry to push to, are required only for
+the action that needs them. Convert YAML to JSON first with `yq -o=json`. Examples are in
+[`hack/chart.json`](hack/chart.json) and [`hack/container.json`](hack/container.json).
+
+- `chart` treats each directory of the working directory that holds `<chart>/Chart.yaml` as a group
+  and pushes it to `<registry>/<group>`; a config can rename, exclude or reorder groups.
+- `container` builds locally with no repository; `--repository` is needed only with `--upload`, and the
+  source label defaults to the `origin` remote.
+- `chart` and `container` sign what they push with `cosign`, by digest; pass `--no-sign` to skip.
+- `qemu` boots the U-Boot build if present, otherwise the UEFI firmware bundled with QEMU, otherwise
+  QEMU's built-in firmware; `--bios none` forces the last.
+- `sandbox` mounts the current directory unless you pass `--workspace`.
 
 ```bash
-uv run chart --config hack/chart.json --group service --upload
-uv run container --config hack/container.json --image web --upload
+uv run chart --registry oci://ghcr.io/example/charts --group service --upload
+uv run container --repository ghcr.io/example --image web --upload
 uv run qemu disk.img --arm64 -- -vnc :1
 ```
 
