@@ -87,7 +87,7 @@ class GuardTests(RepoCase):
             with self.assertRaises(resign.ResignError):
                 resign.require_signing_key()
 
-        def fake(*args: str, check: bool = True) -> str:
+        def fake(*args: str, **_: bool) -> str:
             return "rot13" if "gpg.format" in args else "KEY"
 
         with mock.patch.object(resign, "git", fake):
@@ -95,7 +95,7 @@ class GuardTests(RepoCase):
                 resign.require_signing_key()
 
     def test_a_configured_key_passes(self) -> None:
-        def fake(*args: str, check: bool = True) -> str:
+        def fake(*args: str, **_: bool) -> str:
             return "ssh" if "gpg.format" in args else "KEY"
 
         with mock.patch.object(resign, "git", fake):

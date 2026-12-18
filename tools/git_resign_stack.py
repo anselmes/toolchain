@@ -26,9 +26,10 @@ import fnmatch
 import json
 import logging
 import shutil
-import subprocess  # nosec B404 B603 B607 - fixed git/gh argument lists, no shell
+import subprocess  # nosec B404
 import sys
 from dataclasses import dataclass
+from typing import Any
 
 LOG = logging.getLogger("toolchain.git-resign-stack")
 
@@ -44,17 +45,21 @@ class Branch:
     tree: str
 
 
+def _run(argv: list[str], **kwargs: Any) -> "subprocess.CompletedProcess[str]":
+    """Run a fixed git or gh argument list without a shell; the caller reads the status."""
+    return subprocess.run(argv, check=False, **kwargs)  # nosec B603
+
+
 def git(*args: str, check: bool = True) -> str:
-    result = subprocess.run(
-        ["git", *args], capture_output=True, text=True
-    )  # nosec B404 B603 B607 - fixed git/gh argument lists, no shell
+    argv = ["git", *args]  # fixed git argument list, no shell
+    result = _run(argv, capture_output=True, text=True)
     if check and result.returncode != 0:
         raise ResignError(f"git {' '.join(args)} failed:\n{result.stderr.strip()}")
     return result.stdout.strip()
 
 
 def succeeds(*args: str) -> bool:
-    result = subprocess.run(["git", *args], capture_output=True)  # nosec B603 B607
+    result = _run(["git", *args], capture_output=True)
     return result.returncode == 0
 
 
@@ -95,11 +100,8 @@ def stack_branches_from_gh() -> list[str]:
         raise ResignError(
             "no branches given, and gh is not installed to read the stack"
         )
-    result = (
-        subprocess.run(  # nosec B404 B603 B607 - fixed git/gh argument lists, no shell
-            ["gh", "stack", "view", "--json"], capture_output=True, text=True
-        )
-    )
+    argv = ["gh", "stack", "view", "--json"]
+    result = _run(argv, capture_output=True, text=True)
     if result.returncode != 0:
         raise ResignError(
             f"gh stack view failed; pass branches or --pattern:\n{result.stderr.strip()}"
@@ -152,9 +154,8 @@ def snapshot(remote: str, names: list[str]) -> list[Branch]:
 
 def restore(branches: list[Branch], original_ref: str) -> None:
     """Put every branch back on its original tip and return to where we started."""
-    subprocess.run(
-        ["git", "rebase", "--abort"], capture_output=True
-    )  # nosec B404 B603 B607 - fixed git/gh argument lists, no shell
+    abort = ["git", "rebase", "--abort"]
+    _run(abort, capture_output=True)
     git("checkout", "-q", "--detach", branches[0].old_tip)
     for b in branches:
         git("branch", "-q", "-f", b.name, b.old_tip)
@@ -256,16 +257,15 @@ def verify(
 def push(branches: list[Branch], remote: str) -> None:
     for b in branches:
         LOG.info("pushing %s", b.name)
-        result = subprocess.run(  # nosec B404 B603 B607 - fixed git/gh argument lists, no shell
-            [
-                "git",
-                "push",
-                "--quiet",
-                f"--force-with-lease={b.name}:{b.old_tip}",
-                remote,
-                b.name,
-            ]
-        )
+        argv = [
+            "git",
+            "push",
+            "--quiet",
+            f"--force-with-lease={b.name}:{b.old_tip}",
+            remote,
+            b.name,
+        ]
+        result = _run(argv)
         if result.returncode != 0:
             raise ResignError(
                 f"push of {b.name} was rejected; branches below it are already pushed. Fix it and re-run."
@@ -273,7 +273,7 @@ def push(branches: list[Branch], remote: str) -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    parser = argparse.ArgumentParser(description=__doc__.split("\n\n", maxsplit=1)[0])
     parser.add_argument(
         "branches",
         nargs="*",

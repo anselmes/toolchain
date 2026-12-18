@@ -22,7 +22,7 @@ for charts, container images, VMs and certificates, plus shell scripts for ONIE 
 
 - **Python tools** in [`tools/`](tools/), managed with uv and using only the standard library.
 - **Layered configuration**: every tool except `git-resign-stack` reads a command-line flag, then an
-  environment variable, then an optional JSON file, then a neutral default. Nothing identity-specific is hard-coded.
+  environment variable, then an optional JSON file, then a neutral default. Nothing identity-specific is hardcoded.
 - **Shell scripts** in [`scripts/`](scripts/) for the dev container, ONIE installers and host helpers.
 - **Quality gates**: Trunk linting, pre-commit hooks, signed commits, and GitHub Actions CI with
   Trivy and Scorecard.
@@ -51,7 +51,7 @@ cd toolchain
 uv sync
 ```
 
-Alternatively, open the repository in VS Code and choose "Reopen in Container" to use the dev
+Alternatively, open the repository in Visual Studio Code and choose "Reopen in Container" to use the dev
 container in [`.devcontainer/`](.devcontainer/); it runs [`scripts/configure.sh`](scripts/configure.sh)
 after creation.
 

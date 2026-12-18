@@ -53,7 +53,7 @@ class ParseChatExportTests(unittest.TestCase):
         }
         with tempfile.TemporaryDirectory() as tmp:
             source, out = Path(tmp, "c.json"), Path(tmp, "out")
-            source.write_text(json.dumps([chat]))
+            source.write_text(json.dumps([chat]), encoding="utf-8")
             parser.parse_chat_export(source, out)
             files = list(out.rglob("*.md"))
             self.assertEqual(len(files), 1)
@@ -69,7 +69,9 @@ class ParseChatExportTests(unittest.TestCase):
                 parser.safe_directory(bad)
         with tempfile.TemporaryDirectory() as tmp:
             source = Path(tmp, "c.json")
-            source.write_text(json.dumps([{"title": "t", "mapping": {}}]))
+            source.write_text(
+                json.dumps([{"title": "t", "mapping": {}}]), encoding="utf-8"
+            )
             with self.assertRaises(ToolError):
                 parser.parse_chat_export(source, Path(tmp, "out"), {"..": []})
             parser.parse_chat_export(source, Path(tmp, "out2"), {"/escape/x": ["t"]})
@@ -80,7 +82,8 @@ class ParseChatExportTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             source, out = Path(tmp, "c.json"), Path(tmp, "out")
             source.write_text(
-                json.dumps({"conversations": [{"title": "t", "mapping": {}}]})
+                json.dumps({"conversations": [{"title": "t", "mapping": {}}]}),
+                encoding="utf-8",
             )
             parser.parse_chat_export(source, out)
             self.assertEqual(len(list(out.rglob("*.md"))), 1)
