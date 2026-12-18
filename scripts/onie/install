@@ -49,6 +49,9 @@ virtual*)
   ;;
 esac
 
+# The sourced helpers read these
+export IS_BAREMETAL IS_VIRTUAL
+
 # Run the checks
 check_parts
 
