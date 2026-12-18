@@ -42,6 +42,47 @@ class QemuTests(unittest.TestCase):
         self.assertIn("loader,addr=0x80200000,file=u.itb", rv)
 
 
+class QemuFirmwareTests(unittest.TestCase):
+    def test_explicit_none_and_path(self) -> None:
+        self.assertEqual(
+            qemu.resolve_bios("arm64", "q", "none", Path("u")), (None, None)
+        )
+        self.assertEqual(
+            qemu.resolve_bios("arm64", "q", "b.fd", Path("u")), (Path("b.fd"), None)
+        )
+
+    def test_uboot_wins_then_firmware_then_builtin(self) -> None:
+        import tempfile
+        from unittest import mock
+
+        with tempfile.TemporaryDirectory() as tmp:
+            uboot = Path(tmp)
+            (uboot / "u-boot.bin").write_text("")
+            self.assertEqual(
+                qemu.resolve_bios("arm64", "q", None, uboot)[0], uboot / "u-boot.bin"
+            )
+            (uboot / "u-boot.bin").unlink()
+            with mock.patch("tools.qemu.find_firmware", return_value=Path("edk2.fd")):
+                self.assertEqual(
+                    qemu.resolve_bios("arm64", "q", None, uboot),
+                    (Path("edk2.fd"), None),
+                )
+            with mock.patch("tools.qemu.find_firmware", return_value=None):
+                self.assertEqual(
+                    qemu.resolve_bios("x86_64", "q", None, uboot), (None, None)
+                )
+
+    def test_no_bios_flag_when_none(self) -> None:
+        cmd = qemu.build_command("x86_64", None, "max", "tcg", [], [])
+        self.assertNotIn("-bios", cmd)
+
+    def test_ppi_dropped_for_hvf(self) -> None:
+        args = qemu.common_args("arm64", 512, None, [], Path("/t"), "u", tpm_ppi=False)
+        self.assertIn("tpm-tis-device,tpmdev=tpm0,ppi=false", args)
+        args = qemu.common_args("arm64", 512, None, [], Path("/t"), "u")
+        self.assertIn("tpm-tis-device,tpmdev=tpm0", args)
+
+
 class QemuArgsTests(unittest.TestCase):
     def test_passthrough_after_double_dash(self) -> None:
         args, extra = qemu.parse_args(["d.img", "--arm64", "--", "-vnc", ":1"])
@@ -79,6 +120,8 @@ class LibvirtTests(unittest.TestCase):
             user_data=None,
             net_config=None,
             print=None,
+            cdrom=None,
+            no_tpm=False,
         )
         return argparse.Namespace(**{**base, **kw})
 
@@ -97,6 +140,34 @@ class LibvirtTests(unittest.TestCase):
         )
         self.assertEqual(cmd[-3:], ["--dry-run", "--print-xml", "2"])
         self.assertIn("user-data=u.yaml", cmd)
+
+    def test_tpm_override_is_added_once(self) -> None:
+        xml = '<domain type="hvf"><devices/></domain>'
+        patched = libvirt.add_tpm_override(xml)
+        self.assertIn(
+            'xmlns:qemu="http://libvirt.org/schemas/domain/qemu/1.0"', patched
+        )
+        self.assertIn('name="ppi" type="bool" value="false"', patched)
+        self.assertEqual(libvirt.add_tpm_override(patched), patched)
+
+    def test_tpm_flag_and_cdrom(self) -> None:
+        cmd = libvirt.build_command(
+            self.opts(no_tpm=True, cdrom=Path("u.iso")), self.settings, self.macs
+        )
+        self.assertNotIn("--tpm", cmd)
+        self.assertEqual(cmd[cmd.index("--cdrom") + 1], "u.iso")
+        self.assertIn(
+            "--tpm", libvirt.build_command(self.opts(), self.settings, self.macs)
+        )
+
+    def test_disk_images_skip_cdroms(self) -> None:
+        xml = (
+            '<domain xmlns:qemu="http://libvirt.org/schemas/domain/qemu/1.0"><devices>'
+            '<disk type="file" device="disk"><source file="/v/a.qcow2"/></disk>'
+            '<disk type="file" device="cdrom"><source file="/v/u.iso"/></disk>'
+            "</devices></domain>"
+        )
+        self.assertEqual(libvirt.disk_images(xml), [Path("/v/a.qcow2")])
 
     def test_mac(self) -> None:
         self.assertRegex(libvirt.generate_mac(), r"^54:54:00(:[0-9a-f]{2}){3}$")

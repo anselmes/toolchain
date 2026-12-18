@@ -108,8 +108,12 @@ def common_args(
     nets: Sequence[str],
     tpm_dir: Path | None,
     vm_uuid: str,
+    tpm_ppi: bool = True,
 ) -> list[str]:
-    """Arguments shared by every architecture."""
+    """Arguments shared by every architecture.
+
+    ``tpm_ppi=False`` drops the TPM's PPI region, which Apple's Hypervisor.framework rejects.
+    """
     args = ["-m", str(memory), "-serial", "mon:stdio"]
     if tpm_dir is not None:
         device = "tpm-tis" if arch == "x86_64" else "tpm-tis-device"
@@ -119,7 +123,8 @@ def common_args(
             "-tpmdev",
             "emulator,id=tpm0,chardev=chrtpm",
         ]
-        args += ["-device", f"{device},tpmdev=tpm0"]
+        ppi = "" if tpm_ppi or arch == "x86_64" else ",ppi=false"
+        args += ["-device", f"{device},tpmdev=tpm0{ppi}"]
     args += ["-device", "virtio-gpu-pci"]
     if disk is not None:
         args += [
@@ -131,9 +136,45 @@ def common_args(
     return args + ["-uuid", vm_uuid] + network_args(nets)
 
 
+def find_firmware(arch: str, binary: str) -> Path | None:
+    """UEFI firmware shipped with the QEMU install (arm64 only); other targets boot QEMU's built-in one."""
+    if arch != "arm64":
+        return None
+    roots = [Path("/usr/share/qemu"), Path("/usr/share/AAVMF")]
+    found = shutil.which(binary)
+    if found:
+        roots.insert(0, Path(found).resolve().parent.parent / "share" / "qemu")
+    for root in roots:
+        for name in ("edk2-aarch64-code.fd", "AAVMF_CODE.fd"):
+            if (root / name).is_file():
+                return root / name
+    return None
+
+
+def resolve_bios(
+    arch: str, binary: str, explicit: str | None, uboot: Path
+) -> tuple[Path | None, Path | None]:
+    """``(bios, itb)``: an explicit path, else a built U-Boot, else bundled firmware, else QEMU's default.
+
+    ``--bios none`` forces QEMU's built-in firmware.
+    """
+    if explicit is not None:
+        if explicit.lower() == "none":
+            return None, None
+        return Path(explicit), uboot / RISCV_ITB if arch == "riscv64" else None
+    spl = uboot / ARCHITECTURES[arch][3]
+    itb = uboot / RISCV_ITB if arch == "riscv64" else None
+    if spl.is_file() and (itb is None or itb.is_file()):
+        return spl, itb
+    firmware = find_firmware(arch, binary)
+    if firmware is None:
+        LOG.info("No U-Boot or bundled firmware found; using QEMU's built-in firmware")
+    return firmware, None
+
+
 def build_command(
     arch: str,
-    bios: Path,
+    bios: Path | None,
     cpu: str,
     accel: str,
     shared: Sequence[str],
@@ -148,9 +189,9 @@ def build_command(
         f"{machine},accel={accel}" if accel else machine,
         "-cpu",
         cpu,
-        "-bios",
-        str(bios),
     ]
+    if bios is not None:
+        command += ["-bios", str(bios)]
     if arch == "riscv64" and itb is not None:
         command += ["-device", f"loader,addr={RISCV_ITB_ADDRESS},file={itb}"]
     return command + list(shared) + list(extra)
@@ -203,7 +244,8 @@ def parse_args(argv: Sequence[str] | None) -> tuple[argparse.Namespace, list[str
         "--rv64", "--riscv64", dest="arch", action="store_const", const="riscv64"
     )
     parser.add_argument(
-        "--bios", type=Path, help="BIOS/U-Boot binary (overrides the default)"
+        "--bios",
+        help="firmware to boot; 'none' uses QEMU's built-in (default: built U-Boot, else bundled UEFI)",
     )
     parser.add_argument(
         "--uboot-dir", help=f"U-Boot tree (default {DEFAULT_UBOOT_DIR})"
@@ -253,14 +295,15 @@ def cli(argv: Sequence[str] | None) -> int:
         raise ToolError(
             f"unsupported architecture {arch!r}; use --amd64, --arm64 or --riscv64"
         )
-    binary, _, uboot_name, bios_name = ARCHITECTURES[arch]
+    binary, _, uboot_name, _ = ARCHITECTURES[arch]
     uboot = (
         Path(settings.get("uboot_dir", args.uboot_dir, default=DEFAULT_UBOOT_DIR))
         / uboot_name
         / "qemu"
     )
-    bios = Path(settings.get("bios", args.bios, default=uboot / bios_name))
-    itb = uboot / RISCV_ITB if arch == "riscv64" else None
+    bios, itb = resolve_bios(
+        arch, binary, settings.get("bios", args.bios, default=None), uboot
+    )
     cpu = settings.get("cpu", args.cpu, default="host" if arch == host else "max")
     memory = settings.get("memory", args.memory, default=DEFAULT_MEMORY_MB, cast=int)
     use_tpm = settings.get("tpm", args.tpm, default=True, cast=to_bool)
@@ -292,6 +335,7 @@ def cli(argv: Sequence[str] | None) -> int:
             nets,
             tpm.directory if tpm else None,
             str(uuid.uuid4()),
+            tpm_ppi=accel != "hvf",
         )
         command = build_command(arch, bios, cpu, accel, shared, extra, itb)
         LOG.info("Launching %s VM (accel=%s)", arch, accel)

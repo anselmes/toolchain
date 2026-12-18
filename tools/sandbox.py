@@ -84,7 +84,9 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--name", help=f"container name (default {DEFAULT_NAME})")
     parser.add_argument("--image", help=f"image (default {DEFAULT_IMAGE})")
     parser.add_argument(
-        "--workspace", type=Path, help="host directory to mount (required for --init)"
+        "--workspace",
+        type=Path,
+        help="host directory to mount (default: current directory)",
     )
     parser.add_argument(
         "--container-workspace",
@@ -117,7 +119,11 @@ def cli(argv: Sequence[str] | None) -> int:
         else:
             if exists(name):
                 run(["docker", "container", "rm", name], capture=True, check=False)
-            workspace = Path(s.get("workspace", opts.workspace)).expanduser()
+            workspace = (
+                Path(s.get("workspace", opts.workspace, default=str(Path.cwd())))
+                .expanduser()
+                .resolve()
+            )
             if not workspace.is_dir():
                 raise ToolError(f"workspace directory does not exist: {workspace}")
             image = s.get("image", opts.image, default=DEFAULT_IMAGE)

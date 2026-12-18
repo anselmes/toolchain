@@ -6,8 +6,10 @@ import argparse
 import logging
 import random
 import sys
+import tempfile
 from collections.abc import Sequence
 from pathlib import Path
+from xml.etree import ElementTree  # nosec B405 - parses virt-install output only
 
 from tools.common import (
     Settings,
@@ -52,10 +54,53 @@ def qemu_networks(local: bool, public: bool, macs: dict[str, str]) -> str:
     )
 
 
+QEMU_NAMESPACE = "http://libvirt.org/schemas/domain/qemu/1.0"
+# QEMU >= 11 on Apple's Hypervisor.framework rejects the TPM's PPI region (HV_BAD_ARGUMENT).
+TPM_OVERRIDE = """  <qemu:override>
+    <qemu:device alias="tpm0">
+      <qemu:frontend>
+        <qemu:property name="ppi" type="bool" value="false"/>
+      </qemu:frontend>
+    </qemu:device>
+  </qemu:override>
+"""
+
+
+def add_tpm_override(xml: str) -> str:
+    """Disable the TPM's PPI so the VM starts under hvf; a no-op when already present."""
+    if "<qemu:override>" in xml:
+        return xml
+    if "xmlns:qemu=" not in xml:
+        xml = xml.replace("<domain ", f'<domain xmlns:qemu="{QEMU_NAMESPACE}" ', 1)
+    return xml.replace("</domain>", TPM_OVERRIDE + "</domain>", 1)
+
+
+def disk_images(xml: str) -> list[Path]:
+    """File paths of the domain's hard disks, in order."""
+    root = ElementTree.fromstring(
+        xml
+    )  # nosec B314 - virt-install output, not untrusted input
+    return [
+        Path(source.attrib["file"])
+        for disk in root.findall("./devices/disk[@device='disk']")
+        if (source := disk.find("source")) is not None and "file" in source.attrib
+    ]
+
+
+def create_disks(xml: str, sizes_gb: Sequence[int]) -> None:
+    """Create any qcow2 disk the XML references but that does not exist yet."""
+    for path, size in zip(disk_images(xml), sizes_gb, strict=False):
+        if path.exists():
+            LOG.info("Reusing disk %s", path)
+            continue
+        path.parent.mkdir(parents=True, exist_ok=True)
+        run(["qemu-img", "create", "-f", "qcow2", path, f"{size}G"])
+
+
 def build_command(
     opts: argparse.Namespace, settings: dict[str, object], macs: dict[str, str]
 ) -> list[str]:
-    """The ``virt-install`` argv."""
+    """The ``virt-install`` argv that prints the domain XML without creating anything."""
     if opts.tcp and not opts.tcp_port:
         raise ToolError("--tcp-port is required when --tcp is enabled")
     disks = ["--disk", f"size={settings['disk_size']}"]
@@ -63,12 +108,15 @@ def build_command(
         disks += ["--disk", f"size={size}"]
     command = [
     "virt-install", f"--virt-type={settings['virt_type']}", f"--name={settings['name']}", f"--osinfo={settings['os_variant']}",
-    "--feature", "gic.version=3", "--memballoon", "model=virtio", "--tpm", "model=tpm-tis,backend.version=2.0",
-    "--watchdog", "model=i6300esb,action=reset", "--channel", "target.name=org.libguestfs.channel.0",
+    "--feature", "gic.version=3", "--memballoon", "model=virtio",     "--watchdog", "model=i6300esb,action=reset", "--channel", "target.name=org.libguestfs.channel.0",
     "--channel", "target.name=org.qemu.guest_agent.0", "--boot", "hd,menu=on", "--cpu", "host-passthrough",
     f"--vcpus={settings['cpu_count']}", f"--memory={settings['mem_size']}", *disks,
     f"--graphics={settings['graphics']}", "--network", "none",
   ]  # fmt: skip
+    if not opts.no_tpm:
+        command += ["--tpm", "model=tpm-tis,backend.version=2.0"]
+    if opts.cdrom:
+        command += ["--cdrom", str(opts.cdrom)]
     if opts.tcp:
         command += [
       "--network", f"type={opts.tcp},mac={macs['tcp']}",
@@ -89,9 +137,8 @@ def build_command(
     ]
     if cloud:
         command += ["--cloud-init", ",".join(cloud)]
-    if opts.print is not None:
-        # --dry-run stops virt-install creating storage; cloud-init emits two domains, the second is final.
-        command += ["--dry-run", "--print-xml"] + (["2"] if cloud else [])
+    # --dry-run stops virt-install creating storage; cloud-init emits two domains, the second is final.
+    command += ["--dry-run", "--print-xml"] + (["2"] if cloud else [])
     return command
 
 
@@ -144,6 +191,11 @@ def parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
         "--virt-type", help=f"virt-install --virt-type (default {DEFAULT_VIRT_TYPE})"
     )
     parser.add_argument("--os-variant", help=f"OS info (default {DEFAULT_OS_VARIANT})")
+    parser.add_argument("--cdrom", type=Path, help="installer ISO to attach")
+    parser.add_argument("--no-tpm", action="store_true", help="do not add a TPM")
+    parser.add_argument(
+        "--no-start", action="store_true", help="define the VM but do not start it"
+    )
     parser.add_argument(
         "--print",
         nargs="?",
@@ -176,7 +228,9 @@ def cli(argv: Sequence[str] | None) -> int:
     }
     macs = {key: generate_mac() for key in ("shared", "local", "public", "tcp")}
     command = build_command(opts, resolved, macs)
-    require_commands("virt-install")
+    require_commands(
+        "virt-install", *([] if opts.print is not None else ["virsh", "qemu-img"])
+    )
     LOG.info(
         "VM %s: %s CPUs, %s MB, %s GB disk",
         resolved["name"],
@@ -185,19 +239,29 @@ def cli(argv: Sequence[str] | None) -> int:
         resolved["disk_size"],
     )
 
+    xml = run(command, capture=True).stdout
+    if not opts.no_tpm:
+        xml = add_tpm_override(xml)
+
     if opts.print:
-        result = run(command, capture=True)
-        Path(opts.print).write_text(result.stdout, encoding="utf-8")
+        Path(opts.print).write_text(xml, encoding="utf-8")
         LOG.info(
             "XML saved to %s; define it with `virsh define --file %s`",
             opts.print,
             opts.print,
         )
     elif opts.print is not None:
-        sys.stdout.write(run(command, capture=True).stdout)
+        sys.stdout.write(xml)
     else:
-        run(command)
-        LOG.info("VM created; start it with `virsh start %s`", resolved["name"])
+        create_disks(xml, [resolved["disk_size"], *opts.add_disk])
+        with tempfile.TemporaryDirectory() as scratch:
+            definition = Path(scratch) / f"{resolved['name']}.xml"
+            definition.write_text(xml, encoding="utf-8")
+            run(["virsh", "define", "--file", definition])
+        if opts.no_start:
+            LOG.info("VM defined; start it with `virsh start %s`", resolved["name"])
+        else:
+            run(["virsh", "start", resolved["name"]])
     return 0
 
 
