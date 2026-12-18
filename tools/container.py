@@ -87,6 +87,26 @@ def revision() -> str:
     return result.stdout.strip() if result.returncode == 0 else ""
 
 
+def image_digest(reference: str) -> str:
+    """Manifest digest of a pushed image, read from the registry."""
+    result = run(
+        [
+            "docker",
+            "buildx",
+            "imagetools",
+            "inspect",
+            reference,
+            "--format",
+            "{{.Manifest.Digest}}",
+        ],
+        capture=True,
+    )
+    digest = result.stdout.strip()
+    if not digest.startswith("sha256:"):
+        raise ToolError(f"could not resolve the digest of {reference}")
+    return digest
+
+
 def build_command(
     image: Image,
     repository: str,
@@ -237,11 +257,11 @@ def cli(argv: Sequence[str] | None) -> int:
             )
         )
         if upload and sign:
-            for name in [f"{repository}/{image.name}:{tag}"] + (
-                [f"{repository}/{image.name}:latest"] if latest else []
-            ):
-                LOG.info("Signing %s", name)
-                run(["cosign", "sign", "--yes", name])
+            reference = f"{repository}/{image.name}"
+            # Sign the digest, not a mutable tag, so the signature covers exactly what was pushed.
+            signed = f"{reference}@{image_digest(f'{reference}:{tag}')}"
+            LOG.info("Signing %s", signed)
+            run(["cosign", "sign", "--yes", signed])
     LOG.info("Processed %d image(s)", len(images))
     return 0
 

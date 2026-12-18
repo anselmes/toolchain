@@ -4,7 +4,7 @@
 
 Charts are declared as groups in a JSON config; a group's push path is appended
 to the registry. A group without ``charts`` is auto-discovered (every
-sub-directory containing ``Chart.yaml``).
+subdirectory containing ``Chart.yaml``).
 """
 
 import argparse
@@ -46,7 +46,7 @@ class ChartRef:
 
 
 def discover(directory: Path) -> list[str]:
-    """Names of sub-directories of ``directory`` that contain a ``Chart.yaml``."""
+    """Names of subdirectories of ``directory`` that contain a ``Chart.yaml``."""
     if not directory.is_dir():
         raise ToolError(f"chart directory not found: {directory}")
     return sorted(

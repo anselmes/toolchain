@@ -4,6 +4,7 @@
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from tools import container
 from tools.common import ToolError
@@ -58,6 +59,15 @@ class ContainerTests(unittest.TestCase):
         cmd = container.build_command(image, latest=False, push=False, **args)
         self.assertNotIn("--push", cmd)
         self.assertNotIn("r/o/web:latest", cmd)
+
+    def test_image_digest(self) -> None:
+        with mock.patch(
+            "tools.container.run", return_value=mock.Mock(stdout="sha256:abc\n")
+        ):
+            self.assertEqual(container.image_digest("r/o/web:1"), "sha256:abc")
+        with mock.patch("tools.container.run", return_value=mock.Mock(stdout="")):
+            with self.assertRaises(ToolError):
+                container.image_digest("r/o/web:1")
 
 
 if __name__ == "__main__":
