@@ -91,21 +91,27 @@ def parse_chat_export(
     owners: dict[str, str] = {}
     for category in (*keywords, "General"):
         directory = safe_directory(category)
-        if owners.setdefault(directory, category) != category:
+        # casefold: macOS and Windows file systems treat Food and food as one directory
+        if owners.setdefault(directory.casefold(), category) != category:
             raise ToolError(
-                f"categories {owners[directory]!r} and {category!r} would share the directory {directory!r}"
+                f"categories {owners[directory.casefold()]!r} and {category!r} would share the directory {directory!r}"
             )
     try:
         with open(input_path, "r", encoding="utf-8") as f:
             data = json.load(f)
-    except json.JSONDecodeError as error:
+    except (json.JSONDecodeError, UnicodeDecodeError) as error:
         raise ToolError(
             f"{input_path} is not a valid ChatGPT export ({error})"
         ) from error
 
-    chats = data if isinstance(data, list) else data.get("conversations", [])
+    chats = data.get("conversations") if isinstance(data, dict) else data
+    if not isinstance(chats, list):
+        raise ToolError(
+            f"{input_path} must hold a list of conversations or an object with a "
+            "'conversations' list"
+        )
 
-    written: set[Path] = set()
+    written: set[str] = set()
     for chat in chats:
         title = sanitize_filename(chat.get("title", "untitled"))
         messages = chat.get("mapping", {})
@@ -131,12 +137,13 @@ def parse_chat_export(
 
         category = safe_directory(infer_category(title, content_texts, keywords))
         output_path = output_dir / year / month / category / f"{title}.md"
-        # Same title, minute and category: keep both conversations instead of overwriting one.
+        # Same title and category in the same month: keep both conversations instead of
+        # overwriting one (compared case-insensitively, as macOS and Windows would).
         copy = 1
-        while output_path in written:
+        while str(output_path).casefold() in written:
             copy += 1
             output_path = output_path.with_name(f"{title} ({copy}).md")
-        written.add(output_path)
+        written.add(str(output_path).casefold())
         output_path.parent.mkdir(parents=True, exist_ok=True)
 
         with open(output_path, "w", encoding="utf-8") as out:

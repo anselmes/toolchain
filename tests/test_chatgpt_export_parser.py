@@ -116,6 +116,35 @@ class ParseChatExportTests(unittest.TestCase):
             names = sorted(p.name for p in Path(tmp, "out").rglob("*.md"))
         self.assertEqual(names, ["Same (2).md", "Same.md"])
 
+    def test_titles_that_differ_only_in_case_are_both_kept(self) -> None:
+        chats = [
+            {"title": "Same", "create_time": 1_700_000_000, "mapping": {}},
+            {"title": "same", "create_time": 1_700_000_000, "mapping": {}},
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp, "export.json")
+            source.write_text(json.dumps(chats), encoding="utf-8")
+            parser.parse_chat_export(source, Path(tmp, "out"))
+            names = {p.name.casefold() for p in Path(tmp, "out").rglob("*.md")}
+        self.assertEqual(names, {"same.md", "same (2).md"})
+
+    def test_categories_that_differ_only_in_case_are_rejected(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp, "export.json")
+            source.write_text("[]", encoding="utf-8")
+            with self.assertRaises(ToolError):
+                parser.parse_chat_export(
+                    source, Path(tmp, "out"), {"Food": [], "food": []}
+                )
+
+    def test_exports_of_the_wrong_shape_or_encoding_are_tool_errors(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp, "export.json")
+            for content in (b'"x"', b"3", b'{"conversations": 1}', b"\xff\xfe\x00"):
+                source.write_bytes(content)
+                with self.subTest(content=content), self.assertRaises(ToolError):
+                    parser.parse_chat_export(source, Path(tmp, "out"))
+
     def test_a_truncated_export_is_a_tool_error(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             source = Path(tmp, "export.json")
