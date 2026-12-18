@@ -57,6 +57,8 @@ def load_config(path: Path | None) -> dict[str, Any]:
         data = json.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError as error:
         raise ToolError(f"config file not found: {path}") from error
+    except UnicodeDecodeError as error:
+        raise ToolError(f"config file {path} is not valid UTF-8 ({error})") from error
     except json.JSONDecodeError as error:
         raise ToolError(
             f"config file {path} is not valid JSON ({error}); convert YAML with `yq -o=json`"
@@ -168,6 +170,8 @@ def run(
             stderr=subprocess.PIPE if capture and not check else None,
         )
     except FileNotFoundError as error:
+        if cwd is not None and not Path(cwd).is_dir():
+            raise ToolError(f"working directory not found: {cwd}") from error
         raise ToolError(f"command not found: {argv[0]}") from error
     if result.stderr:
         LOG.debug("%s", result.stderr.strip())

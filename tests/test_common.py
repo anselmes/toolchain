@@ -59,6 +59,15 @@ class SettingsTests(unittest.TestCase):
                 load_config(Path(tmp, "missing.json"))
 
 
+class LoadConfigErrorTests(unittest.TestCase):
+    def test_invalid_utf8_is_a_tool_error(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp, "c.json")
+            path.write_bytes(b"\xff\xfe\x00{")
+            with self.assertRaises(ToolError):
+                load_config(path)
+
+
 class SettingsEdgeTests(unittest.TestCase):
     def test_false_flag_beats_env(self) -> None:
         s = Settings("d", {}, {"TOOLCHAIN_D_ON": "true"})
@@ -117,6 +126,11 @@ class RunTests(unittest.TestCase):
         with self.assertRaises(ToolError) as ctx:
             run(["definitely-not-a-command-xyz"])
         self.assertIn("command not found", str(ctx.exception))
+
+    def test_missing_working_directory_is_not_a_missing_command(self) -> None:
+        with self.assertRaises(ToolError) as ctx:
+            run(self.py("pass"), cwd=Path("/nonexistent/dir"))
+        self.assertIn("working directory not found", str(ctx.exception))
 
     def test_capture_and_input(self) -> None:
         result = run(
