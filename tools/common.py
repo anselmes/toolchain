@@ -85,6 +85,15 @@ def to_list(value: Any) -> list[str]:
     return [str(item) for item in value]
 
 
+def _cast_value[T](cast: Callable[[Any], T], value: Any, source: str) -> T:
+    try:
+        return cast(value)
+    except ToolError:
+        raise
+    except (ValueError, TypeError, AttributeError) as error:
+        raise ToolError(f"invalid value {value!r} from {source}: {error}") from error
+
+
 class Settings:
     """Layered lookup of one tool's settings (flag > env > config file > default)."""
 
@@ -105,14 +114,20 @@ class Settings:
         default: Any = _MISSING,
         cast: Callable[[Any], T] = str,
     ) -> T:
-        """Resolve ``key``; raise ``ToolError`` when unset everywhere and no default exists."""
+        """Resolve ``key``; raise ``ToolError`` when unset everywhere and no default exists.
+
+        ``cast`` converts environment and config values; the flag and the default are used as given.
+        A value ``cast`` rejects raises ``ToolError`` naming where it came from.
+        """
         if flag is not None:
             return flag
         env_value = self.env.get(self.env_name(key))
         if env_value not in (None, ""):
-            return cast(env_value)
+            return _cast_value(
+                cast, env_value, f"environment variable {self.env_name(key)}"
+            )
         if key in self.config and self.config[key] is not None:
-            return cast(self.config[key])
+            return _cast_value(cast, self.config[key], f"config key {key!r}")
         if default is _MISSING:
             raise ToolError(
                 f"{key} is required: pass --{key.replace('_', '-')}, set {self.env_name(key)}, or add it to --config"
@@ -149,10 +164,13 @@ def run(
             stdout=(
                 subprocess.PIPE if capture else (subprocess.DEVNULL if quiet else None)
             ),
-            stderr=None,
+            # Probes (capture, no check) keep stderr for DEBUG logs instead of discarding it.
+            stderr=subprocess.PIPE if capture and not check else None,
         )
     except FileNotFoundError as error:
         raise ToolError(f"command not found: {argv[0]}") from error
+    if result.stderr:
+        LOG.debug("%s", result.stderr.strip())
     if check and result.returncode != 0:
         raise ToolError(f"command failed ({result.returncode}): {' '.join(argv)}")
     return result
@@ -165,6 +183,9 @@ def entrypoint(main_fn: Callable[[Sequence[str] | None], int]) -> Callable[[], i
         try:
             return main_fn(None)
         except ToolError as error:
+            LOG.error("%s", error)
+            return 1
+        except OSError as error:
             LOG.error("%s", error)
             return 1
         except KeyboardInterrupt:

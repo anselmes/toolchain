@@ -2,11 +2,23 @@
 # Copyright (c) 2026 Schubert Anselme <schubert@anselm.es>
 
 import json
+import logging
+import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
-from tools.common import Settings, ToolError, load_config, to_bool, to_list
+from tools.common import (
+    Settings,
+    ToolError,
+    entrypoint,
+    load_config,
+    require_commands,
+    run,
+    to_bool,
+    to_list,
+)
 
 
 class SettingsTests(unittest.TestCase):
@@ -45,6 +57,95 @@ class SettingsTests(unittest.TestCase):
                 load_config(bad)
             with self.assertRaises(ToolError):
                 load_config(Path(tmp, "missing.json"))
+
+
+class SettingsEdgeTests(unittest.TestCase):
+    def test_false_flag_beats_env(self) -> None:
+        s = Settings("d", {}, {"TOOLCHAIN_D_ON": "true"})
+        self.assertIs(s.get("on", False, default=True, cast=to_bool), False)
+
+    def test_hyphenated_tool_name_in_env_var(self) -> None:
+        self.assertEqual(
+            Settings("flash-esp", {}, {}).env_name("port"), "TOOLCHAIN_FLASH_ESP_PORT"
+        )
+
+    def test_empty_env_and_null_config_fall_through(self) -> None:
+        s = Settings("d", {"k": None}, {"TOOLCHAIN_D_K": ""})
+        self.assertEqual(s.get("k", default="fallback"), "fallback")
+
+    def test_bad_cast_names_the_source(self) -> None:
+        with self.assertRaises(ToolError) as env:
+            Settings("d", {}, {"TOOLCHAIN_D_N": "abc"}).get("n", cast=int)
+        self.assertIn("TOOLCHAIN_D_N", str(env.exception))
+        with self.assertRaises(ToolError) as cfg:
+            Settings("d", {"n": [1]}, {}).get("n", cast=int)
+        self.assertIn("config key 'n'", str(cfg.exception))
+
+
+class RunTests(unittest.TestCase):
+    def py(self, code: str) -> list[str]:
+        return [sys.executable, "-c", code]
+
+    def test_failure_raises_with_the_exit_code(self) -> None:
+        with self.assertRaises(ToolError) as ctx:
+            run(self.py("raise SystemExit(3)"))
+        self.assertIn("(3)", str(ctx.exception))
+
+    def test_unchecked_failure_returns_the_result(self) -> None:
+        self.assertEqual(run(self.py("raise SystemExit(2)"), check=False).returncode, 2)
+
+    def test_missing_command(self) -> None:
+        with self.assertRaises(ToolError) as ctx:
+            run(["definitely-not-a-command-xyz"])
+        self.assertIn("command not found", str(ctx.exception))
+
+    def test_capture_and_input(self) -> None:
+        result = run(
+            self.py("import sys; sys.stdout.write(sys.stdin.read().upper())"),
+            capture=True,
+            input_text="abc",
+        )
+        self.assertEqual(result.stdout, "ABC")
+
+    def test_probe_stderr_is_logged_at_debug_not_lost(self) -> None:
+        with self.assertLogs("toolchain", logging.DEBUG) as logs:
+            run(
+                self.py(
+                    "import sys; sys.stderr.write('why it failed'); raise SystemExit(1)"
+                ),
+                capture=True,
+                check=False,
+            )
+        self.assertTrue(any("why it failed" in line for line in logs.output))
+
+    def test_paths_are_stringified(self) -> None:
+        self.assertEqual(
+            run([Path(sys.executable), "-c", "print(1)"], capture=True).stdout, "1\n"
+        )
+
+
+class EntrypointTests(unittest.TestCase):
+    def test_exit_codes(self) -> None:
+        def raising(error: BaseException):
+            def main(argv: object) -> int:
+                raise error
+
+            return main
+
+        self.assertEqual(entrypoint(lambda argv: 7)(), 7)
+        with self.assertLogs("toolchain", logging.ERROR) as logs:
+            self.assertEqual(entrypoint(raising(ToolError("boom")))(), 1)
+            self.assertEqual(entrypoint(raising(PermissionError("denied")))(), 1)
+        self.assertEqual(len(logs.output), 2)
+        self.assertEqual(entrypoint(raising(KeyboardInterrupt()))(), 130)
+
+
+class RequireCommandsTests(unittest.TestCase):
+    def test_one_message_lists_every_missing_command(self) -> None:
+        with mock.patch("tools.common.shutil.which", return_value=None):
+            with self.assertRaises(ToolError) as ctx:
+                require_commands("aaa", "bbb")
+        self.assertIn("aaa, bbb", str(ctx.exception))
 
 
 if __name__ == "__main__":
