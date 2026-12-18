@@ -33,7 +33,8 @@ DEFAULTS = {
 }
 _BRACKET_COMMENT = re.compile(r"#\[(=*)\[.*?\]\1\]", re.DOTALL)
 _PROJECT = re.compile(
-    r"^[ \t]*project[ \t]*\(\s*([^\s)]+)", re.IGNORECASE | re.MULTILINE
+    r'^[ \t]*project[ \t]*\(\s*"?([A-Za-z0-9_][A-Za-z0-9_.+-]*)"?[\s)]',
+    re.IGNORECASE | re.MULTILINE,
 )
 
 

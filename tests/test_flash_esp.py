@@ -32,6 +32,13 @@ class ProjectNameTests(unittest.TestCase):
         text = "#[[ project(fake) ]]\n#[==[\nproject(other)\n]==]\nproject(real)\n"
         self.assertEqual(self.name(text), "real")
 
+    def test_a_quoted_name_loses_its_quotes(self) -> None:
+        self.assertEqual(self.name('project("app" LANGUAGES C)'), "app")
+
+    def test_a_name_with_a_path_is_not_a_project_name(self) -> None:
+        with self.assertRaises(ToolError):
+            self.name("project(../../other)")
+
     def test_no_project_call(self) -> None:
         with self.assertRaises(ToolError):
             self.name("add_executable(x x.c)")
