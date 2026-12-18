@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0
 # Copyright (c) 2025 Schubert Anselme <schubert@anselm.es>
 
-"""Convert a ChatGPT export (conversations.json) into categorised Markdown files."""
+"""Convert a ChatGPT export (conversations.json) into categorized Markdown files."""
 
 import argparse
 import json
@@ -29,9 +29,9 @@ KEYWORDS = {
 }
 
 
-def infer_category(
-    title: str, message_texts: list[str], keywords: dict[str, list[str]] = KEYWORDS
-) -> str:
+def infer_category(title: str, message_texts: list[str], keywords=None) -> str:
+    if keywords is None:
+        keywords = KEYWORDS
     content = title.lower() + " " + " ".join(message_texts).lower()
     for category, words in keywords.items():
         if any(kw.lower() in content for kw in words):
@@ -44,9 +44,9 @@ def sanitize_filename(name: str) -> str:
     return name[:100]
 
 
-def parse_chat_export(
-    input_path: Path, output_dir: Path, keywords: dict[str, list[str]] = KEYWORDS
-) -> None:
+def parse_chat_export(input_path: Path, output_dir: Path, keywords=None) -> None:
+    if keywords is None:
+        keywords = KEYWORDS
     with open(input_path, "r", encoding="utf-8") as f:
         data = json.load(f)
 
