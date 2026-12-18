@@ -132,6 +132,16 @@ class RunTests(unittest.TestCase):
             run(self.py("pass"), cwd=Path("/nonexistent/dir"))
         self.assertIn("working directory not found", str(ctx.exception))
 
+    def test_file_as_working_directory_is_a_tool_error(self) -> None:
+        with self.assertRaises(ToolError) as ctx:
+            run(self.py("pass"), cwd=Path(__file__))
+        self.assertIn("cannot run", str(ctx.exception))
+
+    def test_non_executable_command_is_a_tool_error(self) -> None:
+        with self.assertRaises(ToolError) as ctx:
+            run([__file__])
+        self.assertIn("cannot run", str(ctx.exception))
+
     def test_capture_and_input(self) -> None:
         result = run(
             self.py("import sys; sys.stdout.write(sys.stdin.read().upper())"),

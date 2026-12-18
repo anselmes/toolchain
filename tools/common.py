@@ -173,6 +173,9 @@ def run(
         if cwd is not None and not Path(cwd).is_dir():
             raise ToolError(f"working directory not found: {cwd}") from error
         raise ToolError(f"command not found: {argv[0]}") from error
+    except OSError as error:
+        # NotADirectoryError (cwd is a file), PermissionError (not executable), exec format errors.
+        raise ToolError(f"cannot run {argv[0]}: {error}") from error
     if result.stderr:
         LOG.debug("%s", result.stderr.strip())
     if check and result.returncode != 0:
