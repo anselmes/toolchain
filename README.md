@@ -88,7 +88,8 @@ the action that needs them. Convert YAML to JSON first with `yq -o=json`. Exampl
   QEMU's built-in firmware; `--bios none` forces the last. `--nographic` opens no window and puts the
   guest console on your terminal (quit with Ctrl-A X).
 - `libvirt` attaches a prebuilt cloud-init (NoCloud, volume label `cidata`) ISO with `--seed-iso`, as a
-  persistent read-only SCSI cdrom. It does not build the ISO, and there is no default path.
+  persistent read-only SCSI cdrom. It does not build the ISO, and there is no default path. `--destroy` stops the VM and undefines it with its NVRAM (plain
+  `virsh undefine` refuses a UEFI domain); disk images are kept.
 - `sandbox` mounts the current directory unless you pass `--workspace`.
 
 ```bash
