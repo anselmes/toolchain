@@ -61,6 +61,11 @@ class PlanTests(unittest.TestCase):
             chart.validate_groups({"g": {"charts": [1]}}, [])
         chart.validate_groups({"g": {"charts": []}}, [])
 
+    def test_group_names_cannot_leave_the_output_directory(self) -> None:
+        for bad in ("../x", "a/b", "/abs", ".."):
+            with self.subTest(group=bad), self.assertRaises(ToolError):
+                chart.validate_groups({bad: {}}, [])
+
     def test_a_chart_listed_twice_is_planned_once(self) -> None:
         groups = {"service": {"path": "service", "charts": ["a", "a"]}}
         refs = chart.plan(groups, root=self.root)

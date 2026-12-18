@@ -92,6 +92,9 @@ def validate_groups(groups: object, exclude: object) -> None:
     ):
         raise ToolError("config key 'groups' must map each group name to an object")
     for group, spec in groups.items():
+        # The group names a package directory below the output directory.
+        if group in ("", ".", "..") or Path(group).name != group:
+            raise ToolError(f"group name {group!r} must be a plain directory name")
         names = spec.get("charts")
         if names is not None and (
             not isinstance(names, list) or not all(isinstance(n, str) for n in names)
