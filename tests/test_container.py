@@ -20,8 +20,8 @@ class ContainerTests(unittest.TestCase):
     def test_select_images(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            (root / "Dockerfile.a").write_text("")
-            (root / "Dockerfile.b").write_text("")
+            (root / "Dockerfile.a").write_text("", encoding="utf-8")
+            (root / "Dockerfile.b").write_text("", encoding="utf-8")
             self.assertEqual(
                 [i.name for i in container.select_images(root, [], [])], ["a", "b"]
             )
@@ -99,7 +99,7 @@ class ContainerTests(unittest.TestCase):
     def test_pushed_digest_reads_the_build_metadata(self) -> None:
         with tempfile.TemporaryDirectory() as scratch:
             good = Path(scratch, "web.json")
-            good.write_text('{"containerimage.digest": "sha256:abc"}')
+            good.write_text('{"containerimage.digest": "sha256:abc"}', encoding="utf-8")
             self.assertEqual(container.pushed_digest(good), "sha256:abc")
             empty = Path(scratch, "empty.json")
             empty.write_text("{}", encoding="utf-8")

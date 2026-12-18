@@ -47,13 +47,31 @@ def flash_command(
 ) -> list[str]:
     """The ``esptool write_flash`` argv."""
     return [
-    esptool, "-b", str(opts["baud"]), "-p", device, "--after", "hard_reset", "--before", "default_reset",
-    "--chip", str(opts["chip"]), "write_flash", "--flash_mode", str(opts["flash_mode"]),
-    "--flash_size", str(opts["flash_size"]), "--flash_freq", str(opts["flash_freq"]),
-    str(opts["bootloader_offset"]), "build/bootloader/bootloader.bin",
-    str(opts["partition_offset"]), "build/partition_table/partition-table.bin",
-    str(opts["app_offset"]), f"build/{name}.bin",
-  ]  # fmt: skip
+        esptool,
+        "-b",
+        str(opts["baud"]),
+        "-p",
+        device,
+        "--after",
+        "hard_reset",
+        "--before",
+        "default_reset",
+        "--chip",
+        str(opts["chip"]),
+        "write_flash",
+        "--flash_mode",
+        str(opts["flash_mode"]),
+        "--flash_size",
+        str(opts["flash_size"]),
+        "--flash_freq",
+        str(opts["flash_freq"]),
+        str(opts["bootloader_offset"]),
+        "build/bootloader/bootloader.bin",
+        str(opts["partition_offset"]),
+        "build/partition_table/partition-table.bin",
+        str(opts["app_offset"]),
+        f"build/{name}.bin",
+    ]
 
 
 def cli(argv: Sequence[str] | None) -> int:
@@ -65,10 +83,8 @@ def cli(argv: Sequence[str] | None) -> int:
         help="ESP-IDF project directory (contains CMakeLists.txt)",
     )
     parser.add_argument("device", help="USB serial device")
-    for key in DEFAULTS:
-        parser.add_argument(
-            f"--{key.replace('_', '-')}", help=f"default {DEFAULTS[key]}"
-        )
+    for key, default in DEFAULTS.items():
+        parser.add_argument(f"--{key.replace('_', '-')}", help=f"default {default}")
     opts = parser.parse_args(argv)
     configure_logging(opts.verbose)
     s = Settings("flash-esp", load_config(opts.config))

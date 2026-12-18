@@ -27,7 +27,7 @@ DEFAULT_PROFILE = "intermediate_ca"
 
 def public_key(kind: str, path: Path) -> str:
     """PEM public key of a certificate (``x509``) or private key (``pkey``); works for RSA and ECDSA."""
-    command = (
+    command: list[str | Path] = (
         ["openssl", "x509", "-noout", "-pubkey", "-in", path]
         if kind == "x509"
         else ["openssl", "pkey", "-pubout", "-in", path]

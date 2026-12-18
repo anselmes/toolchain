@@ -11,7 +11,7 @@ import os
 import platform
 import shutil
 import signal
-import subprocess  # nosec B404 - argument lists only, never a shell
+import subprocess  # nosec B404
 import sys
 import tempfile
 import time
@@ -254,10 +254,20 @@ class Tpm:
         self.pid_file = self.directory / "swtpm.pid"
         LOG.info("Starting swtpm in %s", self.directory)
         try:
-            run([
-      "swtpm", "socket", "--daemon", "--tpm2", "--tpmstate", f"dir={self.directory}",
-      "--ctrl", f"type=unixio,path={self.socket}", "--pid", f"file={self.pid_file}",
-    ])  # fmt: skip
+            run(
+                [
+                    "swtpm",
+                    "socket",
+                    "--daemon",
+                    "--tpm2",
+                    "--tpmstate",
+                    f"dir={self.directory}",
+                    "--ctrl",
+                    f"type=unixio,path={self.socket}",
+                    "--pid",
+                    f"file={self.pid_file}",
+                ]
+            )
             for _ in range(TPM_SOCKET_TIMEOUT_S * 10):
                 if self.socket.exists():
                     return self.directory
@@ -287,7 +297,9 @@ class Tpm:
 def parse_args(argv: Sequence[str] | None) -> tuple[argparse.Namespace, list[str]]:
     # No short options and no abbreviations: QEMU's single-dash flags (-vnc) must never be parsed here.
     parser = argparse.ArgumentParser(
-        prog="qemu", description=__doc__.split("\n\n")[0], allow_abbrev=False
+        prog="qemu",
+        description=__doc__.split("\n\n", maxsplit=1)[0],
+        allow_abbrev=False,
     )
     parser.add_argument(
         "--config", type=Path, metavar="FILE", help="JSON configuration file"
@@ -420,9 +432,8 @@ def cli(argv: Sequence[str] | None) -> int:
         )
         command = build_command(arch, bios, cpu, accel, shared, extra, itb)
         LOG.info("Launching %s VM (accel=%s)", arch, accel)
-        code = subprocess.run(
-            [str(part) for part in command], check=False
-        ).returncode  # nosec B603
+        argv = [str(part) for part in command]
+        code = subprocess.run(argv, check=False).returncode  # nosec B603
         if code < 0:
             # Killed by a signal: report it the way a shell does.
             LOG.error("QEMU was killed by signal %d", -code)

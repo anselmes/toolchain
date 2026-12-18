@@ -3,7 +3,7 @@
 
 import logging
 import shutil
-import subprocess  # nosec B404 - runs openssl with argument lists in a test
+import subprocess  # nosec B404
 import tempfile
 import unittest
 from pathlib import Path
@@ -26,9 +26,8 @@ class CheckPairTests(unittest.TestCase):
     @unittest.skipUnless(shutil.which("openssl"), "openssl is not installed")
     def test_rsa_and_ecdsa_keys_are_both_comparable(self) -> None:
         def openssl(*args: str) -> None:
-            subprocess.run(
-                ["openssl", *args], check=True, capture_output=True
-            )  # nosec B603 B607
+            argv = ["openssl", *args]
+            subprocess.run(argv, check=True, capture_output=True)  # nosec B603 B607
 
         with tempfile.TemporaryDirectory() as tmp:
             for name, key_args in (
@@ -95,7 +94,7 @@ class GenerateTests(unittest.TestCase):
             config, output = Path(tmp, "config"), Path(tmp, "pki")
             config.mkdir()
             output.mkdir()
-            calls: list[tuple[list[str], Path | None]] = []
+            calls: list[tuple[list[str], object]] = []
 
             def fake_run(command: list, **kwargs: object) -> mock.Mock:
                 calls.append(([str(part) for part in command], kwargs.get("cwd")))

@@ -82,7 +82,7 @@ class BuildCommandTests(unittest.TestCase):
     def test_seed_iso_is_a_readonly_scsi_cdrom_after_data_disks(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             iso = Path(tmp, "seed.iso")
-            iso.write_text("")
+            iso.write_text("", encoding="utf-8")
             settings = {**SETTINGS, "seed_iso": str(iso)}
             cmd = libvirt.build_command(options(add_disk=[128]), settings, MACS)
         disks = [cmd[i + 1] for i, part in enumerate(cmd) if part == "--disk"]
@@ -641,7 +641,8 @@ class CliTests(unittest.TestCase):
             config.write_text(
                 json.dumps(
                     {"vmnet": "none", "interfaces": ["udp,30,40,mac=52:54:00:00:00:02"]}
-                )
+                ),
+                encoding="utf-8",
             )
             calls, defined = self.run_cli(
                 [
@@ -661,7 +662,7 @@ class CliTests(unittest.TestCase):
         for bad in ("udp,1,2", [{"type": "udp"}], 5):
             with tempfile.TemporaryDirectory() as tmp:
                 config = Path(tmp, "vm.json")
-                config.write_text(json.dumps({"interfaces": bad}))
+                config.write_text(json.dumps({"interfaces": bad}), encoding="utf-8")
                 with self.subTest(bad=bad), self.assertRaises(ToolError):
                     self.run_cli(["--config", str(config)])
 
@@ -698,7 +699,7 @@ class CliTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             target = Path(tmp, "out.xml")
             calls, _ = self.run_cli(["--print", str(target), "--interface", "user"])
-            self.assertIn('<interface type="user">', target.read_text())
+            self.assertIn('<interface type="user">', target.read_text(encoding="utf-8"))
         self.assertEqual(self.commands(calls), ["virt-install"])
 
     def test_print_to_stdout_skips_the_existence_check(self) -> None:

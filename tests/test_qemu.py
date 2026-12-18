@@ -77,7 +77,7 @@ class QemuFirmwareTests(unittest.TestCase):
     def test_uboot_wins_then_firmware_then_builtin(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             uboot = Path(tmp)
-            (uboot / "u-boot.bin").write_text("")
+            (uboot / "u-boot.bin").write_text("", encoding="utf-8")
             self.assertEqual(
                 qemu.resolve_bios("arm64", "q", None, uboot)[0], uboot / "u-boot.bin"
             )
@@ -105,7 +105,7 @@ class QemuFirmwareTests(unittest.TestCase):
 
     def test_incomplete_riscv_uboot_is_reported(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
-            (Path(tmp) / "u-boot-spl.bin").write_text("")
+            (Path(tmp) / "u-boot-spl.bin").write_text("", encoding="utf-8")
             with (
                 mock.patch("tools.qemu.find_firmware", return_value=None),
                 self.assertLogs("toolchain.qemu", logging.WARNING) as logs,
@@ -203,7 +203,7 @@ class QemuCliTests(unittest.TestCase):
         )
         with tempfile.TemporaryDirectory() as tmp:
             config = Path(tmp, "q.json")
-            config.write_text('{"nographic": true}')
+            config.write_text('{"nographic": true}', encoding="utf-8")
             self.assertIn("-nographic", self.launch(["--config", str(config)])[1])
         self.assertNotIn("-nographic", self.launch([])[1])
 
@@ -248,7 +248,7 @@ class TpmTests(unittest.TestCase):
         tpm = qemu.Tpm()
         tpm.directory = Path(tempfile.mkdtemp())
         tpm.pid_file = tpm.directory / "swtpm.pid"
-        tpm.pid_file.write_text("999999999")
+        tpm.pid_file.write_text("999999999", encoding="utf-8")
         directory = tpm.directory
         with mock.patch.object(qemu.os, "kill", side_effect=ProcessLookupError):
             tpm.stop()
@@ -258,7 +258,7 @@ class TpmTests(unittest.TestCase):
         tpm = qemu.Tpm()
         tpm.directory = Path(tempfile.mkdtemp())
         tpm.pid_file = tpm.directory / "swtpm.pid"
-        tpm.pid_file.write_text("not-a-pid")
+        tpm.pid_file.write_text("not-a-pid", encoding="utf-8")
         with self.assertLogs("toolchain.qemu", logging.WARNING):
             tpm.stop()
 

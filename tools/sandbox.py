@@ -38,12 +38,31 @@ def run_command(
 ) -> list[str]:
     """``docker container run`` argv for the sandbox."""
     return [
-    "docker", "container", "run", "--rm", "--privileged", "--detach", "--interactive", "--tty",
-    "--name", name, "--user", "root", "--cgroupns", "host",
-    "--volume", "/dev:/dev", "--volume", "/sys/fs/cgroup:/sys/fs/cgroup:rw",
-    "--volume", f"{workspace}:{container_workspace}", "--workdir", container_workspace,
-    image, init,
-  ]  # fmt: skip
+        "docker",
+        "container",
+        "run",
+        "--rm",
+        "--privileged",
+        "--detach",
+        "--interactive",
+        "--tty",
+        "--name",
+        name,
+        "--user",
+        "root",
+        "--cgroupns",
+        "host",
+        "--volume",
+        "/dev:/dev",
+        "--volume",
+        "/sys/fs/cgroup:/sys/fs/cgroup:rw",
+        "--volume",
+        f"{workspace}:{container_workspace}",
+        "--workdir",
+        container_workspace,
+        image,
+        init,
+    ]
 
 
 def is_running(name: str) -> bool:
@@ -66,7 +85,7 @@ def exists(name: str) -> bool:
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        prog="sandbox", description=__doc__.split("\n\n")[0]
+        prog="sandbox", description=__doc__.split("\n\n", maxsplit=1)[0]
     )
     add_common_arguments(parser)
     parser.add_argument(
@@ -132,11 +151,19 @@ def cli(argv: Sequence[str] | None) -> int:
                 raise ToolError(f"workspace directory does not exist: {workspace}")
             image = s.get("image", opts.image, default=DEFAULT_IMAGE)
             LOG.info("Creating sandbox from %s", image)
-            run(run_command(
-        name, image, workspace,
-        s.get("container_workspace", opts.container_workspace, default=DEFAULT_CONTAINER_WORKSPACE),
-        s.get("init_command", default=DEFAULT_INIT),
-      ))  # fmt: skip
+            run(
+                run_command(
+                    name,
+                    image,
+                    workspace,
+                    s.get(
+                        "container_workspace",
+                        opts.container_workspace,
+                        default=DEFAULT_CONTAINER_WORKSPACE,
+                    ),
+                    s.get("init_command", default=DEFAULT_INIT),
+                )
+            )
             time.sleep(s.get("wait_seconds", default=DEFAULT_WAIT_S, cast=float))
             if not is_running(name):
                 raise ToolError("failed to create the sandbox")

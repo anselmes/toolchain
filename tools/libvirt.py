@@ -13,7 +13,7 @@ import tempfile
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from xml.etree import ElementTree  # nosec B405 - parses virt-install output only
+from xml.etree import ElementTree  # nosec B405
 
 from tools.common import (
     Settings,
@@ -46,7 +46,7 @@ VMNET_BACKENDS = {
 
 def generate_mac(rng: random.Random | None = None) -> str:
     """Random MAC address under the locally administered prefix."""
-    rng = rng or random.Random()  # nosec B311 - locally administered MAC, not a secret
+    rng = rng or random.Random()  # nosec B311
     return f"{MAC_PREFIX}:{rng.randrange(256):02x}:{rng.randrange(256):02x}:{rng.randrange(256):02x}"
 
 
@@ -158,8 +158,11 @@ def parse_interface(spec: str, rng: random.Random | None = None) -> Interface:
     """
     kind, *tokens = [token.strip() for token in spec.split(",")]
     positional = [token for token in tokens if "=" not in token]
-    pairs = [tuple(token.split("=", 1)) for token in tokens if "=" in token]
-    keys = dict(pairs)
+    pairs = [
+        (key, value)
+        for key, _, value in (token.partition("=") for token in tokens if "=" in token)
+    ]
+    keys: dict[str, str] = dict(pairs)
     if len(keys) != len(pairs):
         raise ToolError(f"duplicate key in interface {spec!r}")
     unknown = set(keys) - {"mac", "model", "boot", "address"}
@@ -257,9 +260,7 @@ def add_tpm_override(xml: str) -> str:
 
 
 def _disk_elements(xml: str) -> list[ElementTree.Element]:
-    root = ElementTree.fromstring(
-        xml
-    )  # nosec B314 - virt-install output, not untrusted input
+    root = ElementTree.fromstring(xml)  # nosec B314
     return root.findall("./devices/disk[@device='disk']")
 
 
@@ -341,31 +342,58 @@ def build_command(
     if seed_iso:
         if not Path(str(seed_iso)).is_file():
             raise ToolError(
-                f"seed ISO not found: {seed_iso} (pass a prebuilt NoCloud ISO with volume label cidata)"
+                f"seed ISO not found: {seed_iso} "
+                "(pass a prebuilt NoCloud ISO with volume label cidata)"
             )
         # Kept attached on every boot (read-only) so cloud-init always sees the same seed.
         disks += ["--disk", f"path={seed_iso},device=cdrom,bus=scsi,readonly=on"]
     command = [
-    "virt-install", f"--virt-type={settings['virt_type']}", f"--name={settings['name']}", f"--osinfo={settings['os_variant']}",
-    "--feature", "gic.version=3", "--memballoon", "model=virtio",
-    "--watchdog", "model=i6300esb,action=reset", "--channel", "target.name=org.libguestfs.channel.0",
-    "--channel", "target.name=org.qemu.guest_agent.0", "--boot", "hd,menu=on", "--cpu", "host-passthrough",
-    f"--vcpus={settings['cpu_count']}", f"--memory={settings['mem_size']}", *disks,
-    f"--graphics={settings['graphics']}", "--network", "none",
-  ]  # fmt: skip
+        "virt-install",
+        f"--virt-type={settings['virt_type']}",
+        f"--name={settings['name']}",
+        f"--osinfo={settings['os_variant']}",
+        "--feature",
+        "gic.version=3",
+        "--memballoon",
+        "model=virtio",
+        "--watchdog",
+        "model=i6300esb,action=reset",
+        "--channel",
+        "target.name=org.libguestfs.channel.0",
+        "--channel",
+        "target.name=org.qemu.guest_agent.0",
+        "--boot",
+        "hd,menu=on",
+        "--cpu",
+        "host-passthrough",
+        f"--vcpus={settings['cpu_count']}",
+        f"--memory={settings['mem_size']}",
+        *disks,
+        f"--graphics={settings['graphics']}",
+        "--network",
+        "none",
+    ]
     # virt-install adds a TPM for the OS variant unless told otherwise, so --no-tpm must say so.
     command += ["--tpm", "none" if opts.no_tpm else "model=tpm-tis,backend.version=2.0"]
     if opts.cdrom:
         command += ["--cdrom", str(opts.cdrom)]
     if opts.tcp:
         command += [
-      "--network", f"type={opts.tcp},mac={macs['tcp']}",
-      "--xml", f"./devices/interface/source/@address={settings['tcp_address']}",
-      "--xml", f"./devices/interface/source/@port={opts.tcp_port}",
-    ]  # fmt: skip
-    command.append(
-        f"--qemu-commandline=-M highmem=on {qemu_networks(str(settings.get('vmnet', default_vmnet())), opts.local, opts.public, macs, str(settings.get('bridge_if') or ''))}"
+            "--network",
+            f"type={opts.tcp},mac={macs['tcp']}",
+            "--xml",
+            f"./devices/interface/source/@address={settings['tcp_address']}",
+            "--xml",
+            f"./devices/interface/source/@port={opts.tcp_port}",
+        ]
+    vmnet_args = qemu_networks(
+        str(settings.get("vmnet", default_vmnet())),
+        opts.local,
+        opts.public,
+        macs,
+        str(settings.get("bridge_if") or ""),
     )
+    command.append(f"--qemu-commandline=-M highmem=on {vmnet_args}")
     # --dry-run stops virt-install creating storage.
     command += ["--dry-run", "--print-xml"]
     return command

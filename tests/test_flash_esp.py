@@ -14,7 +14,7 @@ class ProjectNameTests(unittest.TestCase):
     def name(self, text: str) -> str:
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp, "CMakeLists.txt")
-            path.write_text(text)
+            path.write_text(text, encoding="utf-8")
             return flash_esp.project_name(path)
 
     def test_forms_of_project(self) -> None:
@@ -49,7 +49,7 @@ class FlashCommandTests(unittest.TestCase):
 class CliTests(unittest.TestCase):
     def project(self, tmp: str, built: bool) -> Path:
         root = Path(tmp)
-        (root / "CMakeLists.txt").write_text("project(app)")
+        (root / "CMakeLists.txt").write_text("project(app)", encoding="utf-8")
         if built:
             for image in (
                 "build/bootloader/bootloader.bin",

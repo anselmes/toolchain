@@ -13,7 +13,7 @@ from tools.common import ToolError
 def make_chart(root: Path, group: str, name: str) -> None:
     directory = root / group / name
     directory.mkdir(parents=True)
-    (directory / "Chart.yaml").write_text("name: x\n")
+    (directory / "Chart.yaml").write_text("name: x\n", encoding="utf-8")
 
 
 class PlanTests(unittest.TestCase):
