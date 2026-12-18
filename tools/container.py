@@ -108,21 +108,29 @@ def sanitize_source(url: str) -> str:
 
     scp-style (``git@host:org/repo``) and ``ssh://`` remotes become ``https://host/...``. An SSH
     port is dropped, since it says nothing about the web port; an ``http(s)`` port is kept.
+    Query strings and fragments are dropped. A value that is not a remote at all is an error,
+    so nothing unparsed (and possibly secret) is ever published.
     """
     url = url.strip()
-    scp = re.fullmatch(r"(?:[^@/]+@)?([^:/]+):(?!\d+/)(.+)", url)
+    scp = re.fullmatch(r"(?:[^@/\s]+@)?([^:/@\s]+):(?!\d+(?:/|$))([^\s]+)", url)
     if scp and "://" not in url:
         return re.sub(r"\.git$", "", f"https://{scp.group(1)}/{scp.group(2)}")
-    parts = urlsplit(url)
-    host = parts.hostname or ""
-    if not host:
-        return re.sub(r"\.git$", "", url)
+    try:
+        parts = urlsplit(url)
+        host, port = parts.hostname or "", parts.port
+    except ValueError as error:
+        raise ToolError(f"invalid source URL: {error}") from error
+    if not host or parts.scheme not in ("http", "https", "ssh", "git", "git+ssh"):
+        raise ToolError(
+            "the source must be an http(s)://, ssh:// or git@host:path remote, "
+            "without embedded credentials"
+        )
+    if ":" in host:  # IPv6 literal: urlsplit strips the brackets
+        host = f"[{host}]"
     web = parts.scheme in ("http", "https")
-    netloc = f"{host}:{parts.port}" if web and parts.port else host
-    cleaned = urlunsplit(("https", netloc, parts.path, "", ""))
-    if parts.scheme == "http":
-        cleaned = urlunsplit(("http", netloc, parts.path, "", ""))
-    return re.sub(r"\.git$", "", cleaned)
+    netloc = f"{host}:{port}" if web and port else host
+    scheme = "http" if parts.scheme == "http" else "https"
+    return re.sub(r"\.git$", "", urlunsplit((scheme, netloc, parts.path, "", "")))
 
 
 def default_source() -> str:
@@ -131,7 +139,12 @@ def default_source() -> str:
     url = result.stdout.strip()
     if result.returncode != 0 or not url:
         return ""
-    return sanitize_source(url)
+    try:
+        return sanitize_source(url)
+    except ToolError as error:
+        # A local-path or otherwise unusual origin only costs the label, not the build.
+        LOG.warning("no source label: %s", error)
+        return ""
 
 
 def image_reference(repository: str, name: str) -> str:

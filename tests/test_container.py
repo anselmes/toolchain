@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0
 # Copyright (c) 2026 Schubert Anselme <schubert@anselm.es>
 
+import logging
 import tempfile
 import unittest
 from pathlib import Path
@@ -121,9 +122,31 @@ class ContainerTests(unittest.TestCase):
             ("ssh://git@h.example:2222/o/r.git", "https://h.example/o/r"),
             ("git@h.example:o/r.git", "https://h.example/o/r"),
             ("http://h.example:8080/o/r", "http://h.example:8080/o/r"),
+            ("ssh://git@[::1]/o/r", "https://[::1]/o/r"),
+            ("https://h.example/o/r?token=x#f", "https://h.example/o/r"),
+            ("git@h.example:o/r", "https://h.example/o/r"),
         ]:
             with self.subTest(given=given):
                 self.assertEqual(container.sanitize_source(given), expected)
+
+    def test_an_unusable_origin_only_drops_the_default_label(self) -> None:
+        with mock.patch(
+            "tools.container.run",
+            return_value=mock.Mock(stdout="/srv/git/r.git\n", returncode=0),
+        ):
+            with self.assertLogs("toolchain.container", logging.WARNING):
+                self.assertEqual(container.default_source(), "")
+
+    def test_a_value_that_is_not_a_remote_is_rejected_not_published(self) -> None:
+        for bad in (
+            "https://tok@/o/r.git",
+            "https://h:abc/x",
+            "/srv/git/r.git",
+            "",
+            "h:8080/o/r",
+        ):
+            with self.subTest(bad=bad), self.assertRaises(ToolError):
+                container.sanitize_source(bad)
 
     def test_git_failure_blocks_a_push_but_only_warns_locally(self) -> None:
         failed = mock.Mock(
