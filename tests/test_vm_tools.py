@@ -7,6 +7,7 @@ import io
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from tools import flash_esp, libvirt, qemu, sandbox
 from tools.common import ToolError
@@ -213,11 +214,38 @@ class LibvirtTests(unittest.TestCase):
         cmd = libvirt.build_command(
             self.opts(no_tpm=True, cdrom=Path("u.iso")), self.settings, self.macs
         )
-        self.assertNotIn("--tpm", cmd)
+        # virt-install adds a TPM by default, so --no-tpm has to ask for none.
+        self.assertEqual(cmd[cmd.index("--tpm") + 1], "none")
         self.assertEqual(cmd[cmd.index("--cdrom") + 1], "u.iso")
         self.assertIn(
             "--tpm", libvirt.build_command(self.opts(), self.settings, self.macs)
         )
+
+    def test_destroy_keeps_disks_by_default_and_deletes_on_request(self) -> None:
+        xml = (
+            "<domain><devices>"
+            "<disk device='disk'><source file='{img}'/></disk>"
+            "<disk device='cdrom'><source file='{iso}'/></disk>"
+            "</devices></domain>"
+        )
+        for delete_disks in (False, True):
+            with tempfile.TemporaryDirectory() as scratch:
+                image, iso = Path(scratch) / "a.qcow2", Path(scratch) / "seed.iso"
+                image.touch()
+                iso.touch()
+                dump = mock.Mock(stdout=xml.format(img=image, iso=iso))
+                with mock.patch.object(libvirt, "run", return_value=dump) as run:
+                    libvirt.destroy("vm0", delete_disks)
+                dumped = ["virsh", "dumpxml", "vm0"] in [
+                    c.args[0] for c in run.call_args_list
+                ]
+                self.assertEqual(dumped, delete_disks)
+                self.assertEqual(image.exists(), not delete_disks)
+                self.assertTrue(iso.exists())
+
+    def test_delete_disks_requires_destroy(self) -> None:
+        with self.assertRaises(ToolError):
+            libvirt.cli(["--delete-disks"])
 
     def test_disk_images_skip_cdroms(self) -> None:
         xml = (

@@ -125,8 +125,8 @@ def build_command(
     f"--vcpus={settings['cpu_count']}", f"--memory={settings['mem_size']}", *disks,
     f"--graphics={settings['graphics']}", "--network", "none",
   ]  # fmt: skip
-    if not opts.no_tpm:
-        command += ["--tpm", "model=tpm-tis,backend.version=2.0"]
+    # virt-install adds a TPM for the OS variant unless told otherwise, so --no-tpm must say so.
+    command += ["--tpm", "none" if opts.no_tpm else "model=tpm-tis,backend.version=2.0"]
     if opts.cdrom:
         command += ["--cdrom", str(opts.cdrom)]
     if opts.tcp:
@@ -205,6 +205,11 @@ def parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
         help="stop and undefine the VM (with its NVRAM) and exit; disk images are kept",
     )
     parser.add_argument(
+        "--delete-disks",
+        action="store_true",
+        help="with --destroy, also delete the VM's disk images (default: keep them)",
+    )
+    parser.add_argument(
         "--print",
         nargs="?",
         const="",
@@ -222,12 +227,24 @@ def destroy_commands(name: str) -> list[list[str]]:
     ]
 
 
-def destroy(name: str) -> None:
-    """Remove the VM; a VM that is not running is not an error."""
+def destroy(name: str, delete_disks: bool = False) -> None:
+    """Remove the VM; a VM that is not running is not an error.
+
+    Disk images are kept unless ``delete_disks`` is set; installer and seed ISOs are never deleted.
+    """
+    images: list[Path] = []
+    if delete_disks:
+        # Read the paths before undefining: the definition is the only record of them.
+        images = disk_images(run(["virsh", "dumpxml", name], capture=True).stdout)
     stop, undefine = destroy_commands(name)
-    run(stop, check=False, quiet=True)
+    run(stop, capture=True, check=False)
     run(undefine)
-    LOG.info("VM %s removed; its disk images were kept", name)
+    for image in images:
+        image.unlink(missing_ok=True)
+        LOG.info("deleted %s", image)
+    LOG.info(
+        "VM %s removed%s", name, "" if delete_disks else "; its disk images were kept"
+    )
 
 
 def cli(argv: Sequence[str] | None) -> int:
@@ -251,9 +268,11 @@ def cli(argv: Sequence[str] | None) -> int:
             "tcp_address", opts.tcp_address, default=DEFAULT_TCP_ADDRESS
         ),
     }
+    if opts.delete_disks and not opts.destroy:
+        raise ToolError("--delete-disks only applies together with --destroy")
     if opts.destroy:
         require_commands("virsh")
-        destroy(resolved["name"])
+        destroy(resolved["name"], opts.delete_disks)
         return 0
     macs = {key: generate_mac() for key in ("shared", "local", "public", "tcp")}
     command = build_command(opts, resolved, macs)
