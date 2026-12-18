@@ -60,7 +60,8 @@ if [ -n "${extract}" ]; then
   exit 0
 fi
 
-"${tmp_dir}"/installer/install
+# forward ROOTFS, DEV and the optional OS and ARCH
+"${tmp_dir}"/installer/install "$@"
 rc="$?"
 
 # cleanup

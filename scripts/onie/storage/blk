@@ -32,11 +32,19 @@ partition_disks() {
   if [ "$need_efi" = true ] || [ "$need_boot" = true ] || [ "$need_root" = true ]; then
     echo "Creating basic partitions (EFI, boot, root)..."
 
-    local target_disk
-    target_disk=$(get_first_available_disk)
-    if [ $? -ne 0 ]; then
-      echo "Error: Cannot find available disk for partitioning"
-      return 1
+    # An explicit TARGET_DISK wins; guessing a disk could repartition the wrong one.
+    local target_disk="${TARGET_DISK:-}"
+    if [ -n "$target_disk" ]; then
+      if [ ! -b "$target_disk" ]; then
+        echo "Error: $target_disk is not a block device"
+        return 1
+      fi
+    else
+      target_disk=$(get_first_available_disk)
+      if [ $? -ne 0 ]; then
+        echo "Error: Cannot find available disk for partitioning"
+        return 1
+      fi
     fi
 
     create_partitions "$target_disk"

@@ -14,10 +14,16 @@ export LANG=C
 export LANGUAGE=C
 export LC_ALL=C
 
-ROOTFS="${1:-}"
-DEV="${2:-}"
+# ROOTFS and DEV come from the arguments, which onie-installer forwards, or else from the
+# environment of the same name.
+ROOTFS="${1:-${ROOTFS:-}}"
+DEV="${2:-${DEV:-}}"
 if [[ -z ${ROOTFS} || -z ${DEV} ]]; then
-  echo "usage: install ROOTFS DEV [OS] [ARCH]" >&2
+  echo "usage: install ROOTFS DEV [OS] [ARCH] (or set ROOTFS and DEV)" >&2
+  exit 2
+fi
+if [[ ! -b ${DEV} ]]; then
+  echo "error: ${DEV} is not a block device" >&2
   exit 2
 fi
 OS="${3:-ubuntu}"
@@ -57,8 +63,10 @@ virtual*)
   ;;
 esac
 
-# The sourced helpers read these
-export IS_BAREMETAL IS_VIRTUAL
+# The sourced helpers read these; partition_disks installs onto TARGET_DISK instead of the
+# first available disk
+TARGET_DISK="${DEV}"
+export IS_BAREMETAL IS_VIRTUAL TARGET_DISK
 
 # Run the checks
 check_parts
@@ -70,7 +78,7 @@ partition_disks
 format_partitions
 
 # mount
-mount_chroot
+mount_chroot "${ROOTFS}"
 [[ -d "${ROOTFS}/tmp/installer" ]] || mkdir -p "${ROOTFS}/tmp/installer"
 mountpoint -q "${ROOTFS}/tmp/installer" || sudo -E mount --bind "${INSTALLER_DIR}" "${ROOTFS}/tmp/installer"
 
