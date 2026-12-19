@@ -317,6 +317,13 @@ def create_disks(xml: str, sizes_gb: Sequence[int]) -> list[Path]:
     created: list[Path] = []
     try:
         for path, size in zip(images, sizes_gb, strict=True):
+            if path.is_symlink() and not path.exists():
+                # exists() is False for a dangling link, and qemu-img would follow it and
+                # create the image wherever it points.
+                raise ToolError(
+                    f"{path} is a symlink to {path.readlink()}, which does not exist; "
+                    "remove the link or create its target"
+                )
             if path.exists():
                 LOG.info("Reusing disk %s", path)
                 continue

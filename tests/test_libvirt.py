@@ -441,6 +441,34 @@ class SafetyTests(unittest.TestCase):
             self.assertFalse(made.exists())
             self.assertFalse(broken.exists())
 
+    def test_a_dangling_symlink_is_not_treated_as_a_missing_disk(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            made = Path(tmp, "a.qcow2")
+            link = Path(tmp, "b.qcow2")
+            link.symlink_to(Path(tmp, "elsewhere", "target.qcow2"))
+            xml = (
+                "<domain><devices>"
+                + "".join(
+                    f'<disk device="disk"><source file="{p}"/></disk>'
+                    for p in (made, link)
+                )
+                + "</devices></domain>"
+            )
+            calls: list[Path] = []
+
+            def fake_run(command: list, **_: object) -> mock.Mock:
+                calls.append(Path(command[4]))
+                Path(command[4]).touch()
+                return mock.Mock()
+
+            with mock.patch.object(libvirt, "run", fake_run):
+                with self.assertRaises(ToolError) as ctx:
+                    libvirt.create_disks(xml, [1, 1])
+            self.assertIn("symlink", str(ctx.exception))
+            self.assertEqual(calls, [made])  # qemu-img never ran on the link
+            self.assertFalse(made.exists())  # rolled back
+            self.assertFalse(Path(tmp, "elsewhere").exists())
+
     def test_a_disk_reached_through_a_symlink_still_counts_as_shared(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             real = Path(tmp, "a.qcow2")
