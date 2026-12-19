@@ -1,6 +1,6 @@
 [project]
 name = "toolchain"
-version = "0.1.0"
+version = "0.3.0"
 description = "Developer tooling: chart and container publishing, VM helpers, certificate and firmware utilities."
 readme = "README.md"
 requires-python = ">=3.14"
