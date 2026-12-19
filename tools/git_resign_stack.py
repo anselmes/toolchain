@@ -263,8 +263,10 @@ def safe_restore(branches: list[Branch], original_ref: str) -> bool:
     """Restore; return False, naming the original tips, when even that fails."""
     try:
         restore(branches, original_ref)
-    except ResignError as error:
-        LOG.error("RESTORE FAILED: %s", error)
+    except (ResignError, OSError, KeyboardInterrupt) as error:
+        # Ctrl-C or a failed git spawn mid-restore leaves the branches half restored, which is
+        # exactly when the original tips are needed.
+        LOG.error("RESTORE FAILED: %s", error or type(error).__name__)
         for b in branches:
             LOG.error("  original tip of %s: %s", b.name, b.old_tip)
         return False

@@ -383,6 +383,20 @@ class RestoreTests(RepoCase):
                 resign.safe_restore([branch], "main")
         self.assertTrue(any("0" * 40 in line for line in logs.output))
 
+    def test_an_interrupt_or_os_error_while_restoring_still_reports_the_tips(
+        self,
+    ) -> None:
+        logging.disable(logging.NOTSET)
+        branch = resign.Branch("a", "0" * 40, "t")
+        for error in (KeyboardInterrupt(), OSError("no git")):
+            with (
+                self.subTest(error=type(error).__name__),
+                mock.patch.object(resign, "restore", side_effect=error),
+                self.assertLogs("toolchain.git-resign-stack", logging.ERROR) as logs,
+            ):
+                self.assertFalse(resign.safe_restore([branch], "main"))
+            self.assertTrue(any("0" * 40 in line for line in logs.output))
+
 
 if __name__ == "__main__":
     unittest.main()
