@@ -82,12 +82,13 @@ check_parts() {
   echo "=== Disk checks complete ==="
 }
 
-# Function to get first available disk
+# Function to get first available disk: prints only the device path on stdout, so callers can
+# capture it; progress and errors go to stderr
 get_first_available_disk() {
   local exclude_list=("${EXCLUDE_DISKS[@]}")
   local available_disks=()
 
-  echo "Looking for first available disk..."
+  echo "Looking for first available disk..." >&2
 
   # Get all disks and filter out excluded ones
   while IFS= read -r disk; do
@@ -98,7 +99,7 @@ get_first_available_disk() {
       # Check if disk is in exclude list
       for excluded in "${exclude_list[@]}"; do
         if [ "$clean_disk" = "$excluded" ]; then
-          echo "Disk $disk excluded by exclude list"
+          echo "Disk $disk excluded by exclude list" >&2
           is_excluded=true
           break
         fi
@@ -112,11 +113,11 @@ get_first_available_disk() {
   done < <(lsblk -nd -o NAME | grep -E '^[a-z]+$' | sed 's|^|/dev/|')
 
   if [ ${#available_disks[@]} -gt 0 ]; then
-    echo "First available disk: ${available_disks[0]}"
+    echo "First available disk: ${available_disks[0]}" >&2
     echo "${available_disks[0]}"
     return 0
   else
-    echo "Error: No available disks found"
+    echo "Error: No available disks found" >&2
     return 1
   fi
 }
