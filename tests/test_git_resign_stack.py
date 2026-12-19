@@ -197,6 +197,21 @@ class PushTests(unittest.TestCase):
         self.assertIn("b (old tip old-b), c (old tip old-c)", message)
 
 
+class InterruptedPushTests(unittest.TestCase):
+    branches = [resign.Branch("a", "old-a", "t1"), resign.Branch("b", "old-b", "t2")]
+
+    def test_ctrl_c_while_pushing_gives_the_recovery_instructions(self) -> None:
+        results = [mock.Mock(returncode=0), KeyboardInterrupt()]
+        with mock.patch.object(resign, "_run", side_effect=results):
+            with self.assertRaises(resign.ResignError) as ctx:
+                resign.push(self.branches, "origin")
+        message = str(ctx.exception)
+        self.assertIn("interrupted while pushing b", message)
+        self.assertIn("Already pushed: a", message)
+        self.assertIn("b (old tip old-b)", message)
+        self.assertIn("--force-with-lease", message)
+
+
 class RestoreTests(RepoCase):
     def test_branches_return_to_their_old_tips(self) -> None:
         self.push_branch("a")

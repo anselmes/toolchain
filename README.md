@@ -95,7 +95,8 @@ the action that needs them. Convert YAML to JSON first with `yq -o=json`. Exampl
 - `libvirt` fails early when the domain already exists (skipped with `--print`). Use `--destroy` to stop
   the VM and undefine it with its NVRAM (plain `virsh undefine` refuses a UEFI domain), `--destroy
 --delete-disks` to also delete its disk images (kept by default, and any disk another domain uses is
-  spared), or another `--name`. `--no-tpm` leaves the VM without any TPM, so it starts without `swtpm`.
+  spared), or another `--name`. A kept `<name>.qcow2` is reused when you create the VM again.
+  `--no-tpm` leaves the VM without any TPM, so it starts without `swtpm`.
 - `libvirt --interface SPEC` (repeatable) adds NICs: `udp,PORT,LOCAL` for a point-to-point link (give two
   VMs mirrored ports; only `udp` takes `address=`), `network,NAME`, `bridge,NAME` or `user`, each with
   optional `mac=`, `model=` and `boot=N`. Generated MACs use the `52:54:00` prefix. The management NIC
@@ -114,7 +115,8 @@ uv run qemu disk.img --arm64 -- -vnc :1
 
 Arguments for QEMU itself go after `--`. [`scripts/chart.sh`](scripts/chart.sh) and
 [`scripts/container.sh`](scripts/container.sh) are thin wrappers around the `chart` and `container`
-tools for existing callers.
+tools for existing callers. The registry the old chart script pushed to by default is
+`registry` in [`hack/chart.json`](hack/chart.json); pass `--config hack/chart.json`, or set `REGISTRY`.
 
 ### Shell scripts
 
