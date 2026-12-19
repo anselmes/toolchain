@@ -6,7 +6,15 @@
 # Entry point of the ONIE installer: onie-installer unpacks the payload and runs
 # <extracted>/installer/install, which sources its sibling helpers from this directory.
 
-set -eo pipefail
+# No errexit: the sourced helpers report results through their return status (the check_*
+# probes return 1 when a partition is absent, which is normal on a fresh disk), so every stage
+# below is checked explicitly instead.
+set -o pipefail
+
+die() {
+  echo "error: $*" >&2
+  exit 1
+}
 
 export DEBCONF_NONINTERACTIVE_SEEN=true
 export DEBIAN_FRONTEND=noninteractive
@@ -41,7 +49,7 @@ for helper in bootloader/init storage/init lib/init; do
 done
 
 # Detect environment and set variables
-ENVIRONMENT=$(detect_environment)
+ENVIRONMENT=$(detect_environment) || die "cannot detect the environment"
 echo "Detected environment: ${ENVIRONMENT}"
 
 # Set environment-specific variables
@@ -68,25 +76,26 @@ esac
 TARGET_DISK="${DEV}"
 export IS_BAREMETAL IS_VIRTUAL TARGET_DISK
 
-# Run the checks
-check_parts
+# Run the checks; they only record what exists, and finding nothing is not an error
+check_parts || true
 
 # Run partitioning
-partition_disks
+partition_disks || die "partitioning ${DEV} failed"
 
 # Run formatting
-format_partitions
+format_partitions || die "formatting the partitions of ${DEV} failed"
 
 # mount
-mount_chroot "${ROOTFS}"
-[[ -d "${ROOTFS}/tmp/installer" ]] || mkdir -p "${ROOTFS}/tmp/installer"
-mountpoint -q "${ROOTFS}/tmp/installer" || sudo -E mount --bind "${INSTALLER_DIR}" "${ROOTFS}/tmp/installer"
+mount_chroot "${ROOTFS}" || die "cannot prepare ${ROOTFS} for chroot"
+[[ -d "${ROOTFS}/tmp/installer" ]] || mkdir -p "${ROOTFS}/tmp/installer" || die "cannot create ${ROOTFS}/tmp/installer"
+mountpoint -q "${ROOTFS}/tmp/installer" ||
+  sudo -E mount --bind "${INSTALLER_DIR}" "${ROOTFS}/tmp/installer" || die "cannot bind-mount the installer"
 
 # extract rootfs
-extract_rootfs "${ROOTFS}"
+extract_rootfs "${ROOTFS}" || die "cannot extract the root filesystem"
 
 # chroot
-sudo chroot "${ROOTFS}" /usr/bin/env SCRIPTSDIR=/tmp ARCH="${ARCH}" OS="${OS}" DEV="${DEV}" bash -l <<EOF
+sudo chroot "${ROOTFS}" /usr/bin/env SCRIPTSDIR=/tmp ARCH="${ARCH}" OS="${OS}" DEV="${DEV}" bash -l <<EOF || die "configuring the target system failed"
   export DEBCONF_NONINTERACTIVE_SEEN=true
   export DEBIAN_FRONTEND=noninteractive
   export LANG=C
@@ -120,5 +129,5 @@ sudo chroot "${ROOTFS}" /usr/bin/env SCRIPTSDIR=/tmp ARCH="${ARCH}" OS="${OS}" D
 EOF
 
 # umount
-umount_chroot "${ROOTFS}"
+umount_chroot "${ROOTFS}" || die "cannot unmount ${ROOTFS}"
 cleanup

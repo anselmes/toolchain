@@ -5,6 +5,15 @@
   . "${SCRIPTSDIR}/installer/storage/mtd"
 }
 
+# Whether DEVICE is a partition of TARGET_DISK; true for every device when no target is set.
+# The probes below scan the whole host, and the host's own /boot and EFI partitions must not
+# count as the target's.
+on_target_disk() {
+  local device="$1"
+  [ -z "${TARGET_DISK:-}" ] && return 0
+  [ "$(lsblk -no PKNAME "$device" 2>/dev/null | head -n 1)" = "$(basename "${TARGET_DISK}")" ]
+}
+
 # Function to check if disk contains partitions
 check_disk_partitions() {
   local disk="$1"
@@ -28,7 +37,7 @@ check_boot_partition() {
 
   # Check for /boot mount point
   local boot_device=$(findmnt -n -o SOURCE /boot 2>/dev/null || true)
-  if [ -n "$boot_device" ]; then
+  if [ -n "$boot_device" ] && on_target_disk "$boot_device"; then
     boot_partitions+=("$boot_device")
     local fstype=$(findmnt -n -o FSTYPE /boot 2>/dev/null || "unknown")
     echo "Found mounted /boot partition: $boot_device (filesystem: $fstype)"
@@ -38,7 +47,7 @@ check_boot_partition() {
   while IFS= read -r line; do
     if [ -n "$line" ]; then
       local part="/dev/$line"
-      if [[ ! " ${boot_partitions[*]} " =~ " ${part} " ]]; then
+      if on_target_disk "$part" && [[ ! " ${boot_partitions[*]} " =~ " ${part} " ]]; then
         boot_partitions+=("$part")
       fi
     fi

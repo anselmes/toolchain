@@ -64,16 +64,17 @@ partition_disks() {
   return 0
 }
 
-# Function to format ext4 partitions
+# Function to format ext4 partitions. create_partitions always makes ext4 BOOT and ROOT, so this
+# runs on baremetal and virtual machines alike; partitions that already existed are left alone.
 format_ext4_partitions() {
-  if [ "$IS_VIRTUAL" != true ]; then
-    echo "ext4 formatting only applicable for virtual machines"
-    return 0
-  fi
-
   if [ -z "$BOOT_PARTITION" ] || [ -z "$ROOT_PARTITION" ]; then
     echo "Error: BOOT or ROOT partition not defined"
     return 1
+  fi
+
+  if [ "$CREATED_NEW_PARTITIONS" != true ]; then
+    echo "Using existing BOOT and ROOT partitions (not formatting)"
+    return 0
   fi
 
   echo "Formatting BOOT partition as ext4: $BOOT_PARTITION"

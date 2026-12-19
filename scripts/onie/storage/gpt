@@ -5,7 +5,7 @@ check_efi_partition() {
 
   # Find partitions with EFI/ESP type
   while IFS= read -r line; do
-    if [ -n "$line" ]; then
+    if [ -n "$line" ] && on_target_disk "$line"; then
       efi_partitions+=("$line")
     fi
   done < <(lsblk -ln -o NAME,FSTYPE,PARTTYPENAME | grep -i "efi\|esp" | awk '{print "/dev/"$1}' || true)
@@ -14,7 +14,7 @@ check_efi_partition() {
   while IFS= read -r line; do
     if [ -n "$line" ]; then
       local part=$(echo "$line" | awk '{print $1}')
-      if [[ ! " ${efi_partitions[*]} " =~ " ${part} " ]]; then
+      if on_target_disk "$part" && [[ ! " ${efi_partitions[*]} " =~ " ${part} " ]]; then
         efi_partitions+=("$part")
       fi
     fi
