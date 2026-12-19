@@ -1,7 +1,7 @@
 # Super-linter's ruff settings; they mirror .trunk/configs/ruff.toml and the 88-column
 # formatting that trunk's black applies, so the two toolchains agree.
 line-length = 88
-target-version = "py314"
+target-version = "py313"
 
 [lint]
 select = ["B", "D3", "E", "F"]
