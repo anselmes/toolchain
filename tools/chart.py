@@ -255,10 +255,11 @@ def cli(argv: Sequence[str] | None) -> int:
     config = load_config(args.config)
     settings = Settings("chart", config)
     # Absent: discover; an explicit {} selects nothing and null is malformed.
-    groups = config["groups"] if "groups" in config else discover_groups()
+    discovered = "groups" not in config
+    groups = discover_groups() if discovered else config["groups"]
     exclude = config.get("exclude", [])
     validate_groups(groups, exclude)
-    if not groups:
+    if discovered and not groups:
         raise ToolError(
             "no charts found: run from a directory of <group>/<chart>/Chart.yaml, or add `groups` to --config"
         )

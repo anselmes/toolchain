@@ -193,8 +193,19 @@ class CliTests(unittest.TestCase):
             mock.patch.object(chart, "discover_groups", return_value={"g": {}}),
             mock.patch.object(chart, "require_commands"),
         ):
-            with self.assertRaises(ToolError):
+            with self.assertRaises(ToolError) as ctx:
                 chart.cli(["--config", str(config)])
+        # It selects nothing; it is not reported as a failed discovery.
+        self.assertIn("no charts selected", str(ctx.exception))
+        self.assertNotIn("no charts found", str(ctx.exception))
+
+    def test_finding_no_charts_to_discover_is_reported_as_such(self) -> None:
+        with (
+            mock.patch.object(chart, "discover_groups", return_value={}),
+            self.assertRaises(ToolError) as ctx,
+        ):
+            chart.cli([])
+        self.assertIn("no charts found", str(ctx.exception))
 
     def write_config(self, text: str) -> Path:
         config = Path(tempfile.mkdtemp(), "c.json")

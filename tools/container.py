@@ -65,7 +65,12 @@ def select_images(
         return [
             Image(name, _exists(directory / f"Dockerfile.{name}")) for name in names
         ]
-    found = sorted(directory.glob("Dockerfile.*")) if directory.is_dir() else []
+    # Regular files only: a directory that happens to be called Dockerfile.<name> is not one.
+    found = (
+        sorted(path for path in directory.glob("Dockerfile.*") if path.is_file())
+        if directory.is_dir()
+        else []
+    )
     if not found:
         raise ToolError(f"no Dockerfile.<name> files found in {directory}")
     return [Image(image_name(path), path) for path in found]

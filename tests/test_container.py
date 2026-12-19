@@ -40,6 +40,18 @@ class ContainerTests(unittest.TestCase):
             with self.assertRaises(ToolError):
                 container.select_images(root / "nope", [], [])
 
+    def test_discovery_ignores_directories_named_like_a_dockerfile(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "Dockerfile.a").write_text("")
+            (root / "Dockerfile.stray").mkdir()
+            self.assertEqual(
+                [i.name for i in container.select_images(root, [], [])], ["a"]
+            )
+            (root / "Dockerfile.a").unlink()
+            with self.assertRaises(ToolError):
+                container.select_images(root, [], [])
+
     def test_build_command(self) -> None:
         image = container.Image("web", Path("build/image/Dockerfile.web"))
         args = (
