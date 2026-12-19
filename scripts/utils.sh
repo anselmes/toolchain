@@ -24,8 +24,8 @@
 getenv() {
   local source="${1}"
   yq '.. |(
-    ( select(kind == "scalar" and parent | kind != "seq") | (path | join("_")) + "=''" + . + "''"),
-    ( select(kind == "seq") | (path | join("_")) + "=(" + (map("''" + . + "''") | join(",")) + ")")
+    ( select(kind == "scalar" and parent | kind != "seq") | (path | join("_")) + "=" + (. | tostring | @sh)),
+    ( select(kind == "seq") | (path | join("_")) + "=(" + (map(tostring | @sh) | join(" ")) + ")")
   )' "${source}"
 }
 
@@ -46,7 +46,7 @@ getenval() {
   local source="${1}"
   local key="${2}"
   local delimiter="${3:-=}"
-  printf "${source}" | grep "${key}" | awk -F "${delimiter}" '{ print $2 }'
+  printf "%s" "${source}" | grep "${key}" | awk -F "${delimiter}" '{ print $2 }'
 }
 
 # Retrieves the value of a specific environment variable from the current environment.
@@ -156,18 +156,18 @@ porttunnel() {
 
   while getopts "l:h:p:u:b:j:i:o:" opt; do
     case "${opt}" in
-      l) local_port="${OPTARG}" ;;
-      h) remote_host="${OPTARG}" ;;
-      p) remote_port="${OPTARG}" ;;
-      u) user="${OPTARG}" ;;
-      b) dest="${OPTARG}" ;;
-      j) jump="${OPTARG}" ;;
-      i) key="${OPTARG}" ;;
-      o) ssh_opts+=("${OPTARG}") ;;
-      *)
-        echo "usage: porttunnel -l <local_port> -h <remote_host> -p <remote_port> -u <user> [-b <ssh_dest>] [-j <jump_hosts>] [-i <ssh_key>] [-o <ssh_option>]..."
-        return 1
-        ;;
+    l) local_port="${OPTARG}" ;;
+    h) remote_host="${OPTARG}" ;;
+    p) remote_port="${OPTARG}" ;;
+    u) user="${OPTARG}" ;;
+    b) dest="${OPTARG}" ;;
+    j) jump="${OPTARG}" ;;
+    i) key="${OPTARG}" ;;
+    o) ssh_opts+=("${OPTARG}") ;;
+    *)
+      echo "usage: porttunnel -l <local_port> -h <remote_host> -p <remote_port> -u <user> [-b <ssh_dest>] [-j <jump_hosts>] [-i <ssh_key>] [-o <ssh_option>]..."
+      return 1
+      ;;
     esac
   done
 
@@ -240,8 +240,11 @@ cache() {
     tmp="$(mktemp -d)"
     gh repo clone "${repo}" "${tmp}" -- --depth 1 --branch "${version}"
 
-    for item in ${items[@]}; do
-      cp -r "${tmp}/${item}" "${cache_dir}/"
+    # items is a whitespace-separated list, so split it into an array first
+    local -a item_list
+    read -r -a item_list <<<"${items}"
+    for item in "${item_list[@]}"; do
+      cp -R "${tmp}/${item}" "${cache_dir}/"
     done
 
     rm -rf "${tmp}"

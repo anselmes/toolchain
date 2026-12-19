@@ -75,7 +75,7 @@ Options:
   --cpu <cpu>          CPU type (default: host if same arch)
   --mem, --memory <mb> Memory size in MB (default: ${DEFAULT_MEMORY_SIZE})
   --net <type>         Network type: user (default), shared, bridge, host
-                     Can be specified multiple times for multiple networks
+  Repeat --net to attach several networks
   --no-tpm             Disable TPM emulation (avoids configuration table size issues)
   -h, --help          Show this help message
 

@@ -3,7 +3,6 @@
 # SPDX-License-Identifier: GPL-3.0
 # Copyright (c) 2026 Schubert Anselme <schubert@anselm.es>
 
-
 # MARK: Colors
 
 readonly RED='\033[0;31m'
@@ -34,7 +33,7 @@ log_step() {
 
 check_command() {
   local cmd="$1"
-  if ! command -v "${cmd}" &> /dev/null; then
+  if ! command -v "${cmd}" &>/dev/null; then
     log_error "Required command '${cmd}' not found in PATH"
     return 1
   fi
@@ -46,6 +45,7 @@ check_dependencies() {
   local missing=()
 
   for dep in "${deps[@]}"; do
+    # shellcheck disable=SC2310 # a failed lookup is the expected branch, not an error
     if ! check_command "${dep}"; then
       missing+=("${dep}")
     fi
@@ -65,7 +65,7 @@ escape_str() {
 
 cleanup_temp() {
   local temp_dir="$1"
-  if [[ -n "${temp_dir}" && -d "${temp_dir}" ]]; then
+  if [[ -n ${temp_dir} && -d ${temp_dir} ]]; then
     rm -rf "${temp_dir}"
   fi
 }

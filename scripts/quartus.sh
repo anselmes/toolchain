@@ -1,3 +1,5 @@
+#!/bin/bash
+
 export LM_LICENSE_FILE="5052@localhost"
 export MGLS_LICENSE_FILE="5052@localhost"
 

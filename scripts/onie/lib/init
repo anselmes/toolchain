@@ -1,0 +1,4 @@
+[ -n "$SCRIPTSDIR" ] && {
+  . "${SCRIPTSDIR}/installer/lib/check-onie"
+  . "${SCRIPTSDIR}/installer/lib/platform"
+}

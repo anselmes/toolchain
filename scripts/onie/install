@@ -1,0 +1,158 @@
+#!/bin/bash
+
+# SPDX-License-Identifier: GPL-3.0
+# Copyright (c) 2025 Schubert Anselme <schubert@anselm.es>
+
+# Entry point of the ONIE installer: onie-installer unpacks the payload and runs
+# <extracted>/installer/install, which sources its sibling helpers from this directory.
+
+# No errexit: the sourced helpers report results through their return status (the check_*
+# probes return 1 when a partition is absent, which is normal on a fresh disk), so every stage
+# below is checked explicitly instead.
+set -o pipefail
+
+die() {
+  echo "error: $*" >&2
+  exit 1
+}
+
+export DEBCONF_NONINTERACTIVE_SEEN=true
+export DEBIAN_FRONTEND=noninteractive
+export LANG=C
+export LANGUAGE=C
+export LC_ALL=C
+
+# ROOTFS and DEV come from the arguments, which onie-installer forwards, or else from the
+# environment of the same name.
+ROOTFS="${1:-${ROOTFS:-}}"
+DEV="${2:-${DEV:-}}"
+if [[ -z ${ROOTFS} || -z ${DEV} ]]; then
+  echo "usage: install ROOTFS DEV [OS] [ARCH] (or set ROOTFS and DEV)" >&2
+  exit 2
+fi
+if [[ ! -b ${DEV} ]]; then
+  echo "error: ${DEV} is not a block device" >&2
+  exit 2
+fi
+# /dev/disk/by-id/... and by-path/... are symlinks to the kernel name; partition names and the
+# probes need the kernel name itself
+DEV="$(readlink -f "${DEV}")"
+OS="${3:-ubuntu}"
+ARCH="${ARCH:-${4:-$(dpkg --print-architecture)}}"
+# OS and ARCH are handed to the target system's shell
+for value in "${OS}" "${ARCH}"; do
+  if [[ ! ${value} =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]]; then
+    echo "error: OS and ARCH may only contain letters, digits, '.', '_' and '-': ${value}" >&2
+    exit 2
+  fi
+done
+
+# source installer: helpers sit next to this script in the unpacked payload
+INSTALLER_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# The */init helpers load their siblings from ${SCRIPTSDIR}/installer/..., so SCRIPTSDIR is the
+# directory that holds the unpacked installer/ directory.
+SCRIPTSDIR="$(dirname "${INSTALLER_DIR}")"
+export SCRIPTSDIR
+for helper in bootloader/init storage/init lib/init; do
+  # shellcheck source=/dev/null
+  . "${INSTALLER_DIR}/${helper}"
+done
+
+# The installer runs these on the host; the payload must provide them, since the removed
+# package setup no longer installs anything
+for tool in lsblk findmnt parted partprobe mkfs.fat mkfs.ext4 mountpoint chroot sudo; do
+  command -v "${tool}" >/dev/null 2>&1 || die "required tool not found: ${tool}"
+done
+
+# Detect environment and set variables
+ENVIRONMENT=$(detect_environment) || die "cannot detect the environment"
+echo "Detected environment: ${ENVIRONMENT}"
+
+# Set environment-specific variables
+case "${ENVIRONMENT}" in
+baremetal)
+  echo "Running on baremetal hardware"
+  IS_BAREMETAL=true
+  IS_VIRTUAL=false
+  ;;
+virtual*)
+  echo "Running in virtual environment: ${ENVIRONMENT}"
+  IS_BAREMETAL=false
+  IS_VIRTUAL=true
+  ;;
+*)
+  echo "Warning: Could not reliably detect environment type"
+  IS_BAREMETAL=false
+  IS_VIRTUAL=false
+  ;;
+esac
+
+# The sourced helpers read these; partition_disks installs onto TARGET_DISK instead of the
+# first available disk
+TARGET_DISK="${DEV}"
+export IS_BAREMETAL IS_VIRTUAL TARGET_DISK
+
+# Run the checks; they only record what exists, and finding nothing is not an error
+check_parts || true
+
+# Run partitioning
+partition_disks || die "partitioning ${DEV} failed"
+
+# Run formatting
+format_partitions || die "formatting the partitions of ${DEV} failed"
+
+# mount
+mount_chroot "${ROOTFS}" || die "cannot prepare ${ROOTFS} for chroot"
+[[ -d "${ROOTFS}/tmp/installer" ]] || mkdir -p "${ROOTFS}/tmp/installer" || die "cannot create ${ROOTFS}/tmp/installer"
+mountpoint -q "${ROOTFS}/tmp/installer" ||
+  sudo -E mount --bind "${INSTALLER_DIR}" "${ROOTFS}/tmp/installer" || die "cannot bind-mount the installer"
+
+# extract rootfs
+extract_rootfs "${ROOTFS}" || die "cannot extract the root filesystem"
+
+# chroot
+sudo chroot "${ROOTFS}" /usr/bin/env SCRIPTSDIR=/tmp ARCH="${ARCH}" OS="${OS}" DEV="${DEV}" bash -l <<'EOF' || die "configuring the target system failed"
+  # Quoted delimiter: nothing below is expanded on the host. OS, ARCH and DEV reach this shell
+  # as environment variables.
+  for tool in update-initramfs grub-install uuidgen sed; do
+    command -v "${tool}" >/dev/null 2>&1 || {
+      echo "error: required tool not found in the target system: ${tool}" >&2
+      exit 1
+    }
+  done
+
+  export DEBCONF_NONINTERACTIVE_SEEN=true
+  export DEBIAN_FRONTEND=noninteractive
+  export LANG=C
+  export LANGUAGE=C
+  export LC_ALL=C
+
+  # source installer inside chroot
+  . /tmp/installer/bootloader/init
+  . /tmp/installer/storage/init
+  . /tmp/installer/lib/init
+
+  configure_system
+  setup_motd
+
+  # update initramfs
+  update-initramfs -u
+
+  # install grub
+  install_grub_efi "${OS}" "${ARCH}"
+
+  # configure cloud-init
+  sed -i "s/instance-id:.*/instance-id: $(uuidgen)/" /var/lib/cloud/seed/nocloud/meta-data
+  sed -i 's/packages:.*/packages:/g' /var/lib/cloud/seed/nocloud/user-data
+  sed -i 's/# - ubuntu-standard/- ubuntu-standard/g' /var/lib/cloud/seed/nocloud/user-data
+  sed -i 's/# - zsh/- zsh/g' /var/lib/cloud/seed/nocloud/user-data
+
+  # cleanup
+  # keep /tmp/installer: it is bind-mounted from the host payload
+  find /tmp -mindepth 1 -maxdepth 1 ! -name installer -exec rm -rf {} +
+  history -c
+EOF
+
+# umount
+umount_chroot "${ROOTFS}" || die "cannot unmount ${ROOTFS}"
+cleanup

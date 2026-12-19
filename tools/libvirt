@@ -72,80 +72,80 @@ MAC_TCP=$(generate_mac)
 
 while [[ $# -gt 0 ]]; do
   case $1 in
-    -n|--name)
-      VM_NAME="$2"
+  -n | --name)
+    VM_NAME="$2"
+    shift 2
+    ;;
+  -c | --cpu-count)
+    CPU_COUNT="$2"
+    shift 2
+    ;;
+  -m | --mem-size)
+    MEM_SIZE="$2"
+    shift 2
+    ;;
+  -d | --disk-size)
+    DISK_SIZE="$2"
+    shift 2
+    ;;
+  --add-disk)
+    ADDITIONAL_DISKS+=("$2")
+    shift 2
+    ;;
+  --local)
+    ADD_LOCAL=true
+    shift
+    ;;
+  --public)
+    ADD_PUBLIC=true
+    shift
+    ;;
+  --tcp)
+    ADD_TCP_NETWORK=true
+    # Check if next argument is an explicit type (client|server)
+    if [[ $2 == "client" || $2 == "server" ]]; then
+      TCP_NET_TYPE="$2"
       shift 2
-      ;;
-    -c|--cpu-count)
-      CPU_COUNT="$2"
-      shift 2
-      ;;
-    -m|--mem-size)
-      MEM_SIZE="$2"
-      shift 2
-      ;;
-    -d|--disk-size)
-      DISK_SIZE="$2"
-      shift 2
-      ;;
-    --add-disk)
-      ADDITIONAL_DISKS+=("$2")
-      shift 2
-      ;;
-    --local)
-      ADD_LOCAL=true
+    else
       shift
-      ;;
-    --public)
-      ADD_PUBLIC=true
+    fi
+    ;;
+  --tcp-port)
+    TCP_NET_PORT="$2"
+    shift 2
+    ;;
+  --tcp-address)
+    TCP_NET_ADDRESS="$2"
+    shift 2
+    ;;
+  --meta-data)
+    METADATA_FILE="$2"
+    shift 2
+    ;;
+  --user-data)
+    USERDATA_FILE="$2"
+    shift 2
+    ;;
+  --net-config)
+    NETCONFIG_FILE="$2"
+    shift 2
+    ;;
+  -g | --graphics)
+    GRAPHICS="$2"
+    shift 2
+    ;;
+  --print)
+    PRINT_XML=true
+    # Check if next argument is a file path (not starting with --)
+    if [[ $# -gt 1 && $2 != --* ]]; then
+      OUTPUT_FILE="$2"
+      shift 2
+    else
       shift
-      ;;
-    --tcp)
-      ADD_TCP_NETWORK=true
-      # Check if next argument is an explicit type (client|server)
-      if [[ "$2" == "client" || "$2" == "server" ]]; then
-        TCP_NET_TYPE="$2"
-        shift 2
-      else
-        shift
-      fi
-      ;;
-    --tcp-port)
-      TCP_NET_PORT="$2"
-      shift 2
-      ;;
-    --tcp-address)
-      TCP_NET_ADDRESS="$2"
-      shift 2
-      ;;
-    --meta-data)
-      METADATA_FILE="$2"
-      shift 2
-      ;;
-    --user-data)
-      USERDATA_FILE="$2"
-      shift 2
-      ;;
-    --net-config)
-      NETCONFIG_FILE="$2"
-      shift 2
-      ;;
-    -g|--graphics)
-      GRAPHICS="$2"
-      shift 2
-      ;;
-    --print)
-      PRINT_XML=true
-      # Check if next argument is a file path (not starting with --)
-      if [[ $# -gt 1 && "$2" != --* ]]; then
-        OUTPUT_FILE="$2"
-        shift 2
-      else
-        shift
-      fi
-      ;;
-    -h|--help)
-      cat << EOF
+    fi
+    ;;
+  -h | --help)
+    cat <<EOF
 VM Creation Script
 
 USAGE:
@@ -195,13 +195,13 @@ EXAMPLES:
   $0 --tcp server --tcp-port 10000                  # VM with TCP server network
 
 EOF
-      exit 0
-      ;;
-    *)
-      echo "❌ Error: Unknown option '$1'"
-      echo "Use --help for usage information"
-      exit 1
-      ;;
+    exit 0
+    ;;
+  *)
+    echo "❌ Error: Unknown option '$1'"
+    echo "Use --help for usage information"
+    exit 1
+    ;;
   esac
 done
 
@@ -232,19 +232,19 @@ echo "     - vmnet-shared (${MAC_SHARED})"
 
 NETWORK_CONFIG="-netdev vmnet-shared,id=mgmt -device virtio-net-device,netdev=mgmt,mac=${MAC_SHARED}"
 
-if [[ "${ADD_LOCAL}" == "true" ]]; then
+if [[ ${ADD_LOCAL} == "true" ]]; then
   echo "     - vmnet-host/local (${MAC_LOCAL})"
   NETWORK_CONFIG="${NETWORK_CONFIG} -netdev vmnet-host,id=local -device virtio-net-device,netdev=local,mac=${MAC_LOCAL}"
 fi
 
-if [[ "${ADD_PUBLIC}" == "true" ]]; then
+if [[ ${ADD_PUBLIC} == "true" ]]; then
   echo "     - vmnet-bridge/public (${MAC_PUBLIC})"
   NETWORK_CONFIG="${NETWORK_CONFIG} -netdev vmnet-bridge,id=public -device virtio-net-device,netdev=public,mac=${MAC_PUBLIC}"
 fi
 
 TCP_NETWORK_ARGS=""
-if [[ "${ADD_TCP_NETWORK}" == "true" ]]; then
-  if [[ -z "${TCP_NET_PORT}" ]]; then
+if [[ ${ADD_TCP_NETWORK} == "true" ]]; then
+  if [[ -z ${TCP_NET_PORT} ]]; then
     echo "❌ Error: --tcp-port is required when --tcp is enabled"
     exit 1
   fi
@@ -259,27 +259,30 @@ echo ""
 
 # Build cloud-init configuration
 CLOUD_INIT_CONFIG=""
-if [[ -n "${METADATA_FILE}" || -n "${USERDATA_FILE}" || -n "${NETCONFIG_FILE}" ]]; then
+if [[ -n ${METADATA_FILE} || -n ${USERDATA_FILE} || -n ${NETCONFIG_FILE} ]]; then
   echo "☁️  Cloud-init configuration:"
   CLOUD_INIT_PARTS=()
 
-  if [[ -n "${METADATA_FILE}" ]]; then
+  if [[ -n ${METADATA_FILE} ]]; then
     echo "   Metadata: ${METADATA_FILE}"
     CLOUD_INIT_PARTS+=("meta-data=${METADATA_FILE}")
   fi
 
-  if [[ -n "${USERDATA_FILE}" ]]; then
+  if [[ -n ${USERDATA_FILE} ]]; then
     echo "   Userdata: ${USERDATA_FILE}"
     CLOUD_INIT_PARTS+=("user-data=${USERDATA_FILE}")
   fi
 
-  if [[ -n "${NETCONFIG_FILE}" ]]; then
+  if [[ -n ${NETCONFIG_FILE} ]]; then
     echo "   Network Config: ${NETCONFIG_FILE}"
     CLOUD_INIT_PARTS+=("network-config=${NETCONFIG_FILE}")
   fi
 
   # Join array elements with comma
-  CLOUD_INIT_CONFIG="--cloud-init $(IFS=,; echo "${CLOUD_INIT_PARTS[*]}")"
+  CLOUD_INIT_CONFIG="--cloud-init $(
+    IFS=,
+    echo "${CLOUD_INIT_PARTS[*]}"
+  )"
   echo ""
 fi
 
@@ -312,7 +315,7 @@ VIRT_INSTALL_CMD="virt-install \\
   --qemu-commandline=\"-M highmem=on ${NETWORK_CONFIG}\""
 
 # Add cloud-init configuration if provided
-if [[ -n "${CLOUD_INIT_CONFIG}" ]]; then
+if [[ -n ${CLOUD_INIT_CONFIG} ]]; then
   VIRT_INSTALL_CMD="${VIRT_INSTALL_CMD} ${CLOUD_INIT_CONFIG}"
 fi
 
@@ -320,9 +323,9 @@ fi
 # it, otherwise virt-install still creates the storage volume(s) as a side effect.
 # With cloud-init, virt-install defines two XML domains (pre- and post-install);
 # the second is the one we want.
-if [[ "${PRINT_XML}" == "true" ]]; then
+if [[ ${PRINT_XML} == "true" ]]; then
   VIRT_INSTALL_CMD="${VIRT_INSTALL_CMD} --dry-run"
-  if [[ -n "${CLOUD_INIT_CONFIG}" ]]; then
+  if [[ -n ${CLOUD_INIT_CONFIG} ]]; then
     VIRT_INSTALL_CMD="${VIRT_INSTALL_CMD} --print-xml 2"
   else
     VIRT_INSTALL_CMD="${VIRT_INSTALL_CMD} --print-xml"
@@ -330,16 +333,16 @@ if [[ "${PRINT_XML}" == "true" ]]; then
 fi
 
 # Execute the command
-if [[ "${PRINT_XML}" == "true" && -n "${OUTPUT_FILE}" ]]; then
+if [[ ${PRINT_XML} == "true" && -n ${OUTPUT_FILE} ]]; then
   echo "💾 Saving XML configuration to: ${OUTPUT_FILE}"
-  eval "${VIRT_INSTALL_CMD}" > "${OUTPUT_FILE}"
+  eval "${VIRT_INSTALL_CMD}" >"${OUTPUT_FILE}"
 else
   eval "${VIRT_INSTALL_CMD}"
 fi
 
 echo ""
-if [[ "${PRINT_XML}" == "true" ]]; then
-  if [[ -n "${OUTPUT_FILE}" ]]; then
+if [[ ${PRINT_XML} == "true" ]]; then
+  if [[ -n ${OUTPUT_FILE} ]]; then
     echo "✅ VM configuration XML saved to: ${OUTPUT_FILE}"
     echo "💡 Use 'virsh define --file ${OUTPUT_FILE}' to create the VM"
   else
