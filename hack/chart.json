@@ -1,0 +1,13 @@
+{
+  "registry": "oci://ghcr.io/labsonline/charts",
+  "template": true,
+  "exclude": ["provider/cluster-api-provider-example"],
+  "groups": {
+    "provider": {
+      "path": "provider",
+      "charts": ["cluster-api-provider-example"]
+    },
+    "cluster": { "path": "cluster" },
+    "service": { "path": "service", "push_path": "" }
+  }
+}
