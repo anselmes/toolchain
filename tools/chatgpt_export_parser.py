@@ -47,7 +47,8 @@ def infer_category(
 
 def sanitize_filename(name: str) -> str:
     """Replace characters that are invalid in filenames and cap the length at 100."""
-    name = re.sub(r'[\\/*?:"<>|]', "_", name).strip()
+    # Control characters (NUL included) cannot be part of a file name on any platform
+    name = re.sub(r'[\\/*?:"<>|\x00-\x1f\x7f]', "_", name).strip()
     return name[:100]
 
 

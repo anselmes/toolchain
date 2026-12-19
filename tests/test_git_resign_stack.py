@@ -208,6 +208,18 @@ class RestoreTests(RepoCase):
         self.assertEqual(git(self.work, "rev-parse", "a"), branches[0].old_tip)
         self.assertEqual(git(self.work, "branch", "--show-current"), "main")
 
+    def test_a_branch_that_did_not_exist_locally_is_removed_again(self) -> None:
+        self.push_branch("a")
+        git(self.work, "checkout", "-q", "main")
+        git(self.work, "branch", "-q", "-D", "a")
+        git(self.work, "fetch", "-q")
+        branches = resign.snapshot("origin", ["a"])
+        self.assertFalse(branches[0].existed)
+        git(self.work, "branch", "-q", "-f", "a", "main")  # what the rewrite does
+        resign.restore(branches, "main")
+        self.assertEqual(git(self.work, "branch", "--list", "a"), "")
+        self.assertEqual(git(self.work, "branch", "--show-current"), "main")
+
     def test_a_failed_return_to_the_original_ref_is_an_error(self) -> None:
         self.push_branch("a")
         git(self.work, "fetch", "-q")

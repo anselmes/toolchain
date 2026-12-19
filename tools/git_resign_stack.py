@@ -43,6 +43,9 @@ class Branch:
     name: str
     old_tip: str
     tree: str
+    existed: bool = (
+        True  # whether a local branch of this name existed before the rewrite
+    )
 
 
 def _run(argv: list[str], **kwargs: Any) -> "subprocess.CompletedProcess[str]":
@@ -158,6 +161,7 @@ def snapshot(remote: str, names: list[str]) -> list[Branch]:
             n,
             git("rev-parse", f"{remote}/{n}"),
             git("rev-parse", f"{remote}/{n}^{{tree}}"),
+            succeeds("rev-parse", "-q", "--verify", f"refs/heads/{n}"),
         )
         for n in names
     ]
@@ -168,7 +172,8 @@ def require_branches_at_remote_tips(branches: list[Branch]) -> None:
 
     The rewrite resets every branch to its remote tip and restore() puts it back there, so a
     branch that is ahead (unpushed commits) would lose them, and one that is behind would be
-    moved forward even by --dry-run or a failed run. A branch that does not exist locally is fine.
+    moved forward even by --dry-run or a failed run. A branch that does not exist locally is fine:
+    the rewrite creates it and restore() removes it again.
     """
     differing: list[str] = []
     for b in branches:
@@ -191,7 +196,11 @@ def restore(branches: list[Branch], original_ref: str) -> None:
     _run(abort, capture_output=True)
     git("checkout", "-q", "--detach", branches[0].old_tip)
     for b in branches:
-        git("branch", "-q", "-f", b.name, b.old_tip)
+        if b.existed:
+            git("branch", "-q", "-f", b.name, b.old_tip)
+        elif succeeds("rev-parse", "-q", "--verify", f"refs/heads/{b.name}"):
+            # the rewrite created it; a restore leaves nothing of the run behind
+            git("branch", "-q", "-D", b.name)
     if not succeeds("checkout", "-q", original_ref):
         raise ResignError(
             f"the branches are restored but checking out {original_ref} failed; "

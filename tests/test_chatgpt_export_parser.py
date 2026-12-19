@@ -29,6 +29,20 @@ class SanitizeFilenameTests(unittest.TestCase):
         self.assertEqual(parser.sanitize_filename('a/b:c*?"<>|d'), "a_b_c______d")
         self.assertEqual(len(parser.sanitize_filename("x" * 300)), 100)
 
+    def test_control_characters_are_replaced(self) -> None:
+        self.assertEqual(parser.sanitize_filename("a\x00b\nc\x7fd"), "a_b_c_d")
+        self.assertEqual(parser.safe_directory("Bad\x00Name"), "Bad_Name")
+
+    def test_a_nul_in_a_category_or_title_is_written_not_a_traceback(self) -> None:
+        chat = {"title": "Nul\x00title", "create_time": 1_700_000_000, "mapping": {}}
+        with tempfile.TemporaryDirectory() as tmp:
+            source, out = Path(tmp, "c.json"), Path(tmp, "out")
+            source.write_text(json.dumps([chat]), encoding="utf-8")
+            parser.parse_chat_export(source, out, {"Bad\x00Name": ["nul"]})
+            files = list(out.rglob("*.md"))
+            self.assertEqual([f.name for f in files], ["Nul_title.md"])
+            self.assertEqual(files[0].parent.name, "Bad_Name")
+
 
 class ParseCategoriesTests(unittest.TestCase):
     def test_a_json_string_from_the_environment_is_parsed(self) -> None:
