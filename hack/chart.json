@@ -1,5 +1,5 @@
 {
-  "registry": "oci://ghcr.io/example/charts",
+  "registry": "oci://ghcr.io/labsonline/charts",
   "template": true,
   "exclude": ["provider/cluster-api-provider-example"],
   "groups": {
