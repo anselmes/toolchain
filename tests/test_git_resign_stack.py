@@ -212,6 +212,55 @@ class InterruptedPushTests(unittest.TestCase):
         self.assertIn("--force-with-lease", message)
 
 
+class RewriteGuardTests(unittest.TestCase):
+    """Anything that fails after the rewrite, even counting commits, must restore the branches."""
+
+    branches = [resign.Branch("a", "old-a", "t1")]
+
+    def run_main(self, count: object) -> tuple[object, mock.Mock]:
+        def fake_git(*args: str, **_: object) -> str:
+            if args[0] == "rev-list":
+                if isinstance(count, BaseException):
+                    raise count
+                return "3"
+            return "x"
+
+        restore = mock.Mock(return_value=True)
+        with (
+            mock.patch.object(resign, "require_git_version"),
+            mock.patch.object(resign, "require_clean_worktree"),
+            mock.patch.object(resign, "require_signing_key"),
+            mock.patch.object(resign, "git", fake_git),
+            mock.patch.object(resign, "snapshot", return_value=self.branches),
+            mock.patch.object(resign, "order_as_stack", return_value=["a"]),
+            mock.patch.object(resign, "require_branches_at_remote_tips"),
+            mock.patch.object(resign, "rewrite"),
+            mock.patch.object(resign, "verify"),
+            mock.patch.object(resign, "safe_restore", restore),
+            mock.patch.object(resign, "push"),
+        ):
+            try:
+                result: object = resign.main(["a", "--base", "main", "--yes"])
+            except KeyboardInterrupt as error:
+                result = error
+        return result, restore
+
+    def test_a_failed_commit_count_restores_the_branches(self) -> None:
+        result, restore = self.run_main(resign.ResignError("rev-list failed"))
+        self.assertEqual(result, 1)
+        restore.assert_called_once()
+
+    def test_ctrl_c_while_counting_restores_and_propagates(self) -> None:
+        result, restore = self.run_main(KeyboardInterrupt())
+        self.assertIsInstance(result, KeyboardInterrupt)
+        restore.assert_called_once()
+
+    def test_a_successful_run_does_not_restore(self) -> None:
+        result, restore = self.run_main(None)
+        self.assertEqual(result, 0)
+        restore.assert_not_called()
+
+
 class RestoreTests(RepoCase):
     def test_branches_return_to_their_old_tips(self) -> None:
         self.push_branch("a")

@@ -410,6 +410,12 @@ def main(argv: list[str] | None = None) -> int:
     try:
         rewrite(branches, base, name, email, args.signoff, args.reset_author)
         verify(branches, base, name, email, args.reset_author, not args.no_local_verify)
+        # Inside the guard: an interrupt or a failure here must not strand rewritten branches.
+        count = git(
+            "rev-list",
+            "--count",
+            f"{git('merge-base', base, branches[-1].name)}..{branches[-1].name}",
+        )
     except (
         BaseException
     ) as error:  # Ctrl-C and unexpected errors must not strand a rebase
@@ -427,11 +433,6 @@ def main(argv: list[str] | None = None) -> int:
         )
         return 1
 
-    count = git(
-        "rev-list",
-        "--count",
-        f"{git('merge-base', base, branches[-1].name)}..{branches[-1].name}",
-    )
     LOG.info("verified: %s commits re-signed, every branch's files unchanged", count)
     if args.dry_run:
         if not safe_restore(branches, original):
