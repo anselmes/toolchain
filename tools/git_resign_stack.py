@@ -160,6 +160,29 @@ def snapshot(remote: str, names: list[str]) -> list[Branch]:
     ]
 
 
+def require_no_unpushed_commits(branches: list[Branch]) -> None:
+    """Refuse to run while a local stack branch holds commits that are not on its remote tip.
+
+    The rewrite resets every branch to its remote tip, which would silently drop them. A local
+    branch that is only behind the remote is fine: it just moves forward.
+    """
+    unpushed: list[str] = []
+    for b in branches:
+        ref = f"refs/heads/{b.name}"
+        if not succeeds("rev-parse", "-q", "--verify", ref):
+            continue
+        local = git("rev-parse", ref)
+        if local != b.old_tip and not succeeds(
+            "merge-base", "--is-ancestor", local, b.old_tip
+        ):
+            unpushed.append(b.name)
+    if unpushed:
+        raise ResignError(
+            f"local branch(es) {', '.join(unpushed)} hold commits that are not on the remote; "
+            "push or move them first, because the rewrite resets each branch to its remote tip"
+        )
+
+
 def restore(branches: list[Branch], original_ref: str) -> None:
     """Put every branch back on its original tip and return to where we started."""
     abort = ["git", "rebase", "--abort"]
@@ -350,6 +373,7 @@ def main(argv: list[str] | None = None) -> int:
         if not names:
             raise ResignError("no branches matched")
         branches = snapshot(args.remote, order_as_stack(args.remote, names))
+        require_no_unpushed_commits(branches)
         LOG.info(
             "%d branches on %s, top %s; signing as %s <%s>",
             len(branches),

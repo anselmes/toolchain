@@ -145,6 +145,36 @@ class StackFromGhTests(unittest.TestCase):
                 self.read(text)
 
 
+class UnpushedCommitsTests(unittest.TestCase):
+    branches = [resign.Branch("a", "old-a", "t1"), resign.Branch("b", "old-b", "t2")]
+
+    def check(self, local: dict[str, str], ancestors: set[str]) -> None:
+        def fake_succeeds(*args: str) -> bool:
+            if args[0] == "rev-parse":
+                return args[-1].removeprefix("refs/heads/") in local
+            return args[2] in ancestors  # merge-base --is-ancestor <local> <old tip>
+
+        def fake_git(*args: str, **_: object) -> str:
+            return local[args[-1].removeprefix("refs/heads/")]
+
+        with (
+            mock.patch.object(resign, "succeeds", fake_succeeds),
+            mock.patch.object(resign, "git", fake_git),
+        ):
+            resign.require_no_unpushed_commits(self.branches)
+
+    def test_branches_without_local_commits_pass(self) -> None:
+        self.check({}, set())  # no local branches at all
+        self.check({"a": "old-a", "b": "old-b"}, set())  # level with the remote
+        self.check({"a": "behind"}, {"behind"})  # behind: moves forward
+
+    def test_a_local_branch_with_unpushed_commits_is_refused(self) -> None:
+        with self.assertRaises(resign.ResignError) as ctx:
+            self.check({"a": "old-a", "b": "ahead"}, set())
+        self.assertIn("b", str(ctx.exception))
+        self.assertNotIn("a,", str(ctx.exception))
+
+
 class PushTests(unittest.TestCase):
     def test_a_rejected_push_names_what_is_pushed_and_what_is_left(self) -> None:
         branches = [

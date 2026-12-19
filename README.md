@@ -84,10 +84,12 @@ the action that needs them. Convert YAML to JSON first with `yq -o=json`. Exampl
 - `container` builds locally with no repository; `--repository` is needed only with `--upload`, and the
   source label defaults to the `origin` remote.
 - `chart` and `container` sign what they push with `cosign`, by digest; pass `--no-sign` to skip.
-- `qemu` boots the U-Boot build if present, otherwise the UEFI firmware bundled with QEMU, otherwise
-  QEMU's built-in firmware; `--bios none` forces the last. Firmware is looked up under the
-  QEMU install and `/usr/share/qemu`, plus `/usr/share/AAVMF` for arm64, which warns when none exists. `--nographic` opens no window and puts the
-  guest console on your terminal (quit with Ctrl-A X).
+- `qemu` boots the U-Boot build if present, otherwise the UEFI firmware bundled with QEMU (and
+  `/usr/share/AAVMF` for arm64). When none exists it uses QEMU's built-in firmware, except on
+  arm64, which has none: it warns that the VM will not boot, so pass `--bios` or install QEMU's
+  edk2 firmware. `--bios none` forces the built-in firmware. Firmware is looked up under the QEMU
+  install and `/usr/share/qemu`. `--nographic` opens no window and puts the guest console on your
+  terminal (quit with Ctrl-A X).
 - `libvirt` attaches a prebuilt cloud-init (NoCloud, volume label `cidata`) ISO with `--seed-iso`, as a
   persistent read-only SCSI cdrom. It does not build the ISO, and there is no default path.
 - `libvirt` fails early when the domain already exists (skipped with `--print`). Use `--destroy` to stop
