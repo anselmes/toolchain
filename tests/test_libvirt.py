@@ -332,15 +332,38 @@ class DiskTests(unittest.TestCase):
             with self.assertRaises(ToolError):
                 libvirt.create_disks(block, [64])
 
-    def test_a_renamed_main_disk_means_a_kept_image_is_in_the_way(self) -> None:
+    def test_a_kept_main_disk_is_reused_instead_of_the_renamed_one(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
-            Path(tmp, "vm0.qcow2").touch()
+            kept = Path(tmp, "vm0.qcow2")
+            kept.touch()
+            renamed = domain_xml(Path(tmp, "vm0-1.qcow2"))
+            fixed = libvirt.reuse_kept_main_disk(renamed, "vm0")
+            self.assertEqual(libvirt.disk_images(fixed), [kept])
+            self.assertNotIn("vm0-1", fixed)
+            with mock.patch.object(libvirt, "run") as qemu_img:
+                self.assertEqual(libvirt.create_disks(fixed, [1]), [])
+            qemu_img.assert_not_called()  # nothing is created: the kept disk is used as is
+
+    def test_other_main_disks_are_left_alone(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            same = domain_xml(Path(tmp, "vm0.qcow2"))
+            self.assertEqual(libvirt.reuse_kept_main_disk(same, "vm0"), same)
+            other = domain_xml(Path(tmp, "other.qcow2"))
+            self.assertEqual(libvirt.reuse_kept_main_disk(other, "other"), other)
+            # renamed for another reason: nothing kept to reuse
+            renamed = domain_xml(Path(tmp, "vm0-1.qcow2"))
+            self.assertEqual(libvirt.reuse_kept_main_disk(renamed, "vm0"), renamed)
+            self.assertEqual(
+                libvirt.reuse_kept_main_disk("<domain/>", "vm0"), "<domain/>"
+            )
+
+    def test_a_dangling_symlink_in_the_way_is_an_error_not_a_reuse(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            Path(tmp, "vm0.qcow2").symlink_to(Path(tmp, "gone.qcow2"))
             renamed = domain_xml(Path(tmp, "vm0-1.qcow2"))
             with self.assertRaises(ToolError) as caught:
-                libvirt.check_main_disk(renamed, "vm0")
-            self.assertIn("--destroy --delete-disks", str(caught.exception))
-            libvirt.check_main_disk(domain_xml(Path(tmp, "vm0.qcow2")), "vm0")
-            libvirt.check_main_disk(domain_xml(Path(tmp, "other.qcow2")), "other")
+                libvirt.reuse_kept_main_disk(renamed, "vm0")
+            self.assertIn("symlink", str(caught.exception))
 
 
 class FakeVirsh:

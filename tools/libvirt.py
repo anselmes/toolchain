@@ -338,20 +338,42 @@ def create_disks(xml: str, sizes_gb: Sequence[int]) -> list[Path]:
     return created
 
 
-def check_main_disk(xml: str, name: str) -> None:
-    """Fail when virt-install had to rename the main disk because ``<name>.qcow2`` exists.
+def _attribute(path: Path) -> str:
+    """``path`` as virt-install writes it inside a double-quoted XML attribute."""
+    text = str(path)
+    for char, entity in (("&", "&amp;"), ("<", "&lt;"), (">", "&gt;"), ('"', "&quot;")):
+        text = text.replace(char, entity)
+    return text
 
-    Otherwise a VM recreated after ``--destroy`` would get a second image next to the kept one.
+
+def reuse_kept_main_disk(xml: str, name: str) -> str:
+    """Point the main disk back at ``<name>.qcow2`` when an earlier ``--destroy`` kept it.
+
+    virt-install picks ``<name>-1.qcow2`` when ``<name>.qcow2`` exists, which would leave a second
+    image next to the kept one. The kept disk is reused as is, like any existing image. A dangling
+    symlink at that name has nothing to reuse and would stay occupied, so it is an error.
     """
     images = disk_images(xml)
     if not images:
-        return
-    expected = images[0].parent / f"{name}.qcow2"
-    if images[0] != expected and expected.exists():
+        return xml
+    chosen = images[0]
+    kept = chosen.parent / f"{name}.qcow2"
+    if chosen == kept:
+        return xml
+    if kept.is_symlink() and not kept.exists():
         raise ToolError(
-            f"{expected} already exists (kept by an earlier --destroy); reuse it by deleting "
-            "it first with `--destroy --delete-disks`, or pick another --name"
+            f"{kept} is a symlink to {kept.readlink()}, which does not exist; remove the link "
+            "or pick another --name"
         )
+    if not kept.exists():
+        return xml
+    old, new = (f'file="{_attribute(path)}"' for path in (chosen, kept))
+    if xml.count(old) != 1:
+        raise ToolError(f"cannot point the main disk of the domain at {kept}")
+    LOG.info(
+        "Reusing %s, kept by an earlier --destroy, instead of %s", kept, chosen.name
+    )
+    return xml.replace(old, new, 1)
 
 
 def build_command(
@@ -667,6 +689,7 @@ def cli(argv: Sequence[str] | None) -> int:
     xml = add_interfaces(xml, interfaces)
     if not opts.no_tpm and "<tpm" in xml:
         xml = add_tpm_override(xml)
+    xml = reuse_kept_main_disk(xml, name)
 
     if opts.print:
         Path(opts.print).write_text(xml, encoding="utf-8")
@@ -678,7 +701,6 @@ def cli(argv: Sequence[str] | None) -> int:
     elif opts.print is not None:
         sys.stdout.write(xml)
     else:
-        check_main_disk(xml, name)
         created = create_disks(xml, [resolved["disk_size"], *opts.add_disk])
         try:
             with tempfile.TemporaryDirectory() as scratch:
