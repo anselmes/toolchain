@@ -145,14 +145,12 @@ class StackFromGhTests(unittest.TestCase):
                 self.read(text)
 
 
-class UnpushedCommitsTests(unittest.TestCase):
+class RemoteTipTests(unittest.TestCase):
     branches = [resign.Branch("a", "old-a", "t1"), resign.Branch("b", "old-b", "t2")]
 
-    def check(self, local: dict[str, str], ancestors: set[str]) -> None:
+    def check(self, local: dict[str, str]) -> None:
         def fake_succeeds(*args: str) -> bool:
-            if args[0] == "rev-parse":
-                return args[-1].removeprefix("refs/heads/") in local
-            return args[2] in ancestors  # merge-base --is-ancestor <local> <old tip>
+            return args[-1].removeprefix("refs/heads/") in local
 
         def fake_git(*args: str, **_: object) -> str:
             return local[args[-1].removeprefix("refs/heads/")]
@@ -161,18 +159,26 @@ class UnpushedCommitsTests(unittest.TestCase):
             mock.patch.object(resign, "succeeds", fake_succeeds),
             mock.patch.object(resign, "git", fake_git),
         ):
-            resign.require_no_unpushed_commits(self.branches)
+            resign.require_branches_at_remote_tips(self.branches)
 
-    def test_branches_without_local_commits_pass(self) -> None:
-        self.check({}, set())  # no local branches at all
-        self.check({"a": "old-a", "b": "old-b"}, set())  # level with the remote
-        self.check({"a": "behind"}, {"behind"})  # behind: moves forward
+    def test_absent_and_level_branches_pass(self) -> None:
+        self.check({})
+        self.check({"a": "old-a", "b": "old-b"})
 
-    def test_a_local_branch_with_unpushed_commits_is_refused(self) -> None:
+    def test_ahead_and_behind_branches_are_refused(self) -> None:
+        for tip in ("ahead", "behind"):
+            with self.subTest(tip=tip), self.assertRaises(resign.ResignError) as ctx:
+                self.check({"a": "old-a", "b": tip})
+            self.assertIn("b", str(ctx.exception))
+            self.assertNotIn("a,", str(ctx.exception))
+
+
+class DuplicateBranchTests(unittest.TestCase):
+    def test_a_branch_listed_twice_is_refused(self) -> None:
         with self.assertRaises(resign.ResignError) as ctx:
-            self.check({"a": "old-a", "b": "ahead"}, set())
-        self.assertIn("b", str(ctx.exception))
-        self.assertNotIn("a,", str(ctx.exception))
+            resign.order_as_stack("origin", ["feature", "other", "feature"])
+        self.assertIn("feature", str(ctx.exception))
+        self.assertNotIn("other", str(ctx.exception))
 
 
 class PushTests(unittest.TestCase):

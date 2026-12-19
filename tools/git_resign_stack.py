@@ -134,6 +134,9 @@ def remote_branches_matching(remote: str, pattern: str) -> list[str]:
 
 def order_as_stack(remote: str, names: list[str]) -> list[str]:
     """Orders branches bottom-up and checks that each one sits on the one below it."""
+    duplicates = sorted({n for n in names if names.count(n) > 1})
+    if duplicates:
+        raise ResignError(f"branch(es) listed more than once: {', '.join(duplicates)}")
 
     def depth(name: str) -> int:
         return int(git("rev-list", "--count", f"{remote}/{name}"))
@@ -160,26 +163,25 @@ def snapshot(remote: str, names: list[str]) -> list[Branch]:
     ]
 
 
-def require_no_unpushed_commits(branches: list[Branch]) -> None:
-    """Refuse to run while a local stack branch holds commits that are not on its remote tip.
+def require_branches_at_remote_tips(branches: list[Branch]) -> None:
+    """Refuse to run while a local stack branch is not level with its remote tip.
 
-    The rewrite resets every branch to its remote tip, which would silently drop them. A local
-    branch that is only behind the remote is fine: it just moves forward.
+    The rewrite resets every branch to its remote tip and restore() puts it back there, so a
+    branch that is ahead (unpushed commits) would lose them, and one that is behind would be
+    moved forward even by --dry-run or a failed run. A branch that does not exist locally is fine.
     """
-    unpushed: list[str] = []
+    differing: list[str] = []
     for b in branches:
         ref = f"refs/heads/{b.name}"
-        if not succeeds("rev-parse", "-q", "--verify", ref):
-            continue
-        local = git("rev-parse", ref)
-        if local != b.old_tip and not succeeds(
-            "merge-base", "--is-ancestor", local, b.old_tip
+        if (
+            succeeds("rev-parse", "-q", "--verify", ref)
+            and git("rev-parse", ref) != b.old_tip
         ):
-            unpushed.append(b.name)
-    if unpushed:
+            differing.append(b.name)
+    if differing:
         raise ResignError(
-            f"local branch(es) {', '.join(unpushed)} hold commits that are not on the remote; "
-            "push or move them first, because the rewrite resets each branch to its remote tip"
+            f"local branch(es) {', '.join(differing)} are not at their remote tip; push the "
+            "commits they are ahead by, or fast-forward them (git branch -f), then run again"
         )
 
 
@@ -373,7 +375,7 @@ def main(argv: list[str] | None = None) -> int:
         if not names:
             raise ResignError("no branches matched")
         branches = snapshot(args.remote, order_as_stack(args.remote, names))
-        require_no_unpushed_commits(branches)
+        require_branches_at_remote_tips(branches)
         LOG.info(
             "%d branches on %s, top %s; signing as %s <%s>",
             len(branches),

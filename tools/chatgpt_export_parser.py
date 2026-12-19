@@ -121,6 +121,8 @@ def validate_conversation(chat: dict, source: Path) -> None:
         if not isinstance(parts, list):
             raise fail("has a message whose content parts are not a list")
         for part in parts:
+            if not isinstance(part, (str, dict)):
+                raise fail("has a content part that is neither text nor an object")
             if isinstance(part, dict) and not isinstance(part.get("text", ""), str):
                 raise fail("has a content part whose text is not a string")
 

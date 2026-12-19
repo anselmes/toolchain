@@ -199,6 +199,10 @@ class ParseChatExportTests(unittest.TestCase):
                 }
             },
         ]
+        # scalar and null parts would be dropped from the Markdown without a word
+        for part in (1, None, ["x"]):
+            message = {"content": {"parts": [part]}, "author": {"role": "user"}}
+            bad_chats.append({"mapping": {"a": {"message": message}}})
         with tempfile.TemporaryDirectory() as tmp:
             source = Path(tmp, "export.json")
             for chat in bad_chats:
