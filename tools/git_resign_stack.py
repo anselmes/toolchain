@@ -190,6 +190,31 @@ def require_branches_at_remote_tips(branches: list[Branch]) -> None:
         )
 
 
+def require_no_other_branches_in_range(branches: list[Branch], base: str) -> None:
+    """Refuse to run while another local branch points at a commit the rebase will rewrite.
+
+    ``rebase --update-refs`` moves every local ref that points into the rebased range, not just
+    the stack branches, and neither restore() nor a successful run would put such a ref back.
+    """
+    top = branches[-1].old_tip
+    rewritten = set(git("rev-list", f"{git('merge-base', base, top)}..{top}").split())
+    stack = {b.name for b in branches}
+    others = sorted(
+        name
+        for line in git(
+            "for-each-ref", "--format=%(refname:short) %(objectname)", "refs/heads"
+        ).splitlines()
+        for name, sha in [line.rsplit(" ", 1)]
+        if name not in stack and sha in rewritten
+    )
+    if others:
+        raise ResignError(
+            f"local branch(es) {', '.join(others)} point into the commits being rewritten and "
+            "rebase --update-refs would move them; delete them, or move them off the stack, "
+            "then run again"
+        )
+
+
 def restore(branches: list[Branch], original_ref: str) -> None:
     """Put every branch back on its original tip and return to where we started."""
     abort = ["git", "rebase", "--abort"]
@@ -392,6 +417,7 @@ def main(argv: list[str] | None = None) -> int:
             raise ResignError("no branches matched")
         branches = snapshot(args.remote, order_as_stack(args.remote, names))
         require_branches_at_remote_tips(branches)
+        require_no_other_branches_in_range(branches, base)
         LOG.info(
             "%d branches on %s, top %s; signing as %s <%s>",
             len(branches),

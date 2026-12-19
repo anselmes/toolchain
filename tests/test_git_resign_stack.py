@@ -212,6 +212,28 @@ class InterruptedPushTests(unittest.TestCase):
         self.assertIn("--force-with-lease", message)
 
 
+class OtherBranchesTests(RepoCase):
+    def test_a_branch_inside_the_rewritten_range_is_refused(self) -> None:
+        self.push_branch("a")
+        self.push_branch("b")
+        git(
+            self.work, "branch", "extra", "a"
+        )  # points at a commit that will be rewritten
+        git(self.work, "fetch", "-q")
+        branches = resign.snapshot("origin", ["a", "b"])
+        with self.assertRaises(resign.ResignError) as ctx:
+            resign.require_no_other_branches_in_range(branches, "origin/main")
+        self.assertIn("extra", str(ctx.exception))
+        self.assertNotIn("main", str(ctx.exception))
+
+    def test_stack_branches_and_branches_outside_the_range_pass(self) -> None:
+        self.push_branch("a")
+        git(self.work, "branch", "elsewhere", "origin/main")  # the base, not rewritten
+        git(self.work, "fetch", "-q")
+        branches = resign.snapshot("origin", ["a"])
+        resign.require_no_other_branches_in_range(branches, "origin/main")
+
+
 class RewriteGuardTests(unittest.TestCase):
     """Anything that fails after the rewrite, even counting commits, must restore the branches."""
 
@@ -234,6 +256,7 @@ class RewriteGuardTests(unittest.TestCase):
             mock.patch.object(resign, "snapshot", return_value=self.branches),
             mock.patch.object(resign, "order_as_stack", return_value=["a"]),
             mock.patch.object(resign, "require_branches_at_remote_tips"),
+            mock.patch.object(resign, "require_no_other_branches_in_range"),
             mock.patch.object(resign, "rewrite"),
             mock.patch.object(resign, "verify"),
             mock.patch.object(resign, "safe_restore", restore),
