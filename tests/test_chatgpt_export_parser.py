@@ -84,12 +84,12 @@ class SymlinkTests(unittest.TestCase):
         self.assertEqual(target.read_text(encoding="utf-8"), "keep me")
 
     @unittest.skipIf(os.name == "nt", "POSIX permission bits")
-    def test_a_new_file_is_never_world_writable(self) -> None:
+    def test_a_new_file_is_private_to_its_owner(self) -> None:
         previous = os.umask(0)  # the worst case: nothing masked out
         self.addCleanup(os.umask, previous)
         self.export()
         written = self.month / "General" / "plain.md"
-        self.assertEqual(written.stat().st_mode & 0o777, 0o644)
+        self.assertEqual(written.stat().st_mode & 0o777, 0o600)
 
     def test_the_resolve_check_is_a_backstop_for_the_component_check(self) -> None:
         self.month.mkdir(parents=True)

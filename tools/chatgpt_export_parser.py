@@ -146,8 +146,8 @@ def open_inside(root: Path, path: Path) -> IO[str]:
     Not covered: a local attacker who swaps a directory for a symlink between these checks
     and the open, which only a ``dir_fd`` walk would stop.
 
-    A new file is created with mode 0o644 (before the umask), never world-writable; an
-    existing file keeps its mode.
+    A new file is created with mode 0o600, readable by its owner only: it holds private chat
+    history. An existing file keeps its mode.
 
     Returns a UTF-8 text file the caller owns and closes. Raises ``ToolError`` for every
     refusal and for any error creating the directories or opening the file.
@@ -188,7 +188,7 @@ def open_inside(root: Path, path: Path) -> IO[str]:
         | getattr(os, "O_BINARY", 0)
     )
     try:
-        descriptor = os.open(path, flags, 0o644)
+        descriptor = os.open(path, flags, 0o600)
     except (OSError, ValueError) as error:  # ValueError: an embedded NUL in the name
         raise ToolError(
             f"cannot write {path}: {getattr(error, 'strerror', None) or error}"
