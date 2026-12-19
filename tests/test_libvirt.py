@@ -459,6 +459,24 @@ class SafetyTests(unittest.TestCase):
                 shared = libvirt.disks_used_by_others("vm0", [real])
         self.assertEqual(shared, {real})
 
+    def test_every_alias_of_a_shared_disk_is_kept(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            real = Path(tmp, "a.qcow2")
+            real.touch()
+            link = Path(tmp, "link.qcow2")
+            link.symlink_to(real)
+
+            def fake_run(command: list, **_: object) -> mock.Mock:
+                if command[1] == "list":
+                    return mock.Mock(stdout="vm0\nother\n")
+                return mock.Mock(
+                    stdout=f" Type Device Target Source\n---\n file disk vda {real}\n"
+                )
+
+            with mock.patch.object(libvirt, "run", fake_run):
+                shared = libvirt.disks_used_by_others("vm0", [link, real])
+        self.assertEqual(shared, {link, real})
+
     def test_an_uninspectable_domain_stops_the_disk_deletion(self) -> None:
         def fake_run(command: list, **_: object) -> mock.Mock:
             if command[1] == "list":

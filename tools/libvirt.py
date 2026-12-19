@@ -536,15 +536,18 @@ def domain_exists(name: str) -> bool:
 def disks_used_by_others(name: str, images: Sequence[Path]) -> set[Path]:
     """The ``images`` that a domain other than ``name`` also lists as a disk source."""
     others = run(["virsh", "list", "--all", "--name"], capture=True).stdout.split()
-    wanted = {image.resolve(): image for image in images}
+    # Several paths can name one disk (a symlink and its target), so keep every alias.
+    wanted: dict[Path, list[Path]] = {}
+    for image in images:
+        wanted.setdefault(image.resolve(), []).append(image)
     shared: set[Path] = set()
     for other in (domain for domain in others if domain != name):
         # Fail closed: when another domain cannot be inspected, its disks might be shared.
         listing = run(["virsh", "domblklist", other, "--details"], capture=True).stdout
         for line in listing.splitlines()[2:]:
             fields = line.split(None, 3)
-            if len(fields) == 4 and Path(fields[3].strip()).resolve() in wanted:
-                shared.add(wanted[Path(fields[3].strip()).resolve()])
+            if len(fields) == 4:
+                shared.update(wanted.get(Path(fields[3].strip()).resolve(), []))
     return shared
 
 
