@@ -34,8 +34,18 @@ if [[ ! -b ${DEV} ]]; then
   echo "error: ${DEV} is not a block device" >&2
   exit 2
 fi
+# /dev/disk/by-id/... and by-path/... are symlinks to the kernel name; partition names and the
+# probes need the kernel name itself
+DEV="$(readlink -f "${DEV}")"
 OS="${3:-ubuntu}"
 ARCH="${ARCH:-${4:-$(dpkg --print-architecture)}}"
+# OS and ARCH are handed to the target system's shell
+for value in "${OS}" "${ARCH}"; do
+  if [[ ! ${value} =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]]; then
+    echo "error: OS and ARCH may only contain letters, digits, '.', '_' and '-': ${value}" >&2
+    exit 2
+  fi
+done
 
 # source installer: helpers sit next to this script in the unpacked payload
 INSTALLER_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -46,6 +56,12 @@ export SCRIPTSDIR
 for helper in bootloader/init storage/init lib/init; do
   # shellcheck source=/dev/null
   . "${INSTALLER_DIR}/${helper}"
+done
+
+# The installer runs these on the host; the payload must provide them, since the removed
+# package setup no longer installs anything
+for tool in lsblk findmnt parted partprobe mkfs.fat mkfs.ext4 mountpoint chroot sudo; do
+  command -v "${tool}" >/dev/null 2>&1 || die "required tool not found: ${tool}"
 done
 
 # Detect environment and set variables
@@ -95,7 +111,16 @@ mountpoint -q "${ROOTFS}/tmp/installer" ||
 extract_rootfs "${ROOTFS}" || die "cannot extract the root filesystem"
 
 # chroot
-sudo chroot "${ROOTFS}" /usr/bin/env SCRIPTSDIR=/tmp ARCH="${ARCH}" OS="${OS}" DEV="${DEV}" bash -l <<EOF || die "configuring the target system failed"
+sudo chroot "${ROOTFS}" /usr/bin/env SCRIPTSDIR=/tmp ARCH="${ARCH}" OS="${OS}" DEV="${DEV}" bash -l <<'EOF' || die "configuring the target system failed"
+  # Quoted delimiter: nothing below is expanded on the host. OS, ARCH and DEV reach this shell
+  # as environment variables.
+  for tool in update-initramfs grub-install uuidgen sed; do
+    command -v "${tool}" >/dev/null 2>&1 || {
+      echo "error: required tool not found in the target system: ${tool}" >&2
+      exit 1
+    }
+  done
+
   export DEBCONF_NONINTERACTIVE_SEEN=true
   export DEBIAN_FRONTEND=noninteractive
   export LANG=C

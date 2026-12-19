@@ -1,3 +1,15 @@
+# Find the existing ROOT partition (by GPT partition name) and set ROOT_PARTITION
+find_root_partition() {
+  local name label
+  while read -r name label; do
+    if [ "$label" = "ROOT" ] && on_target_disk "/dev/$name"; then
+      ROOT_PARTITION="/dev/$name"
+      return 0
+    fi
+  done < <(lsblk -rno NAME,PARTLABEL 2>/dev/null)
+  return 1
+}
+
 # Main partitioning function
 partition_disks() {
   echo "=== Starting disk partitioning ==="
@@ -10,7 +22,6 @@ partition_disks() {
   # Check if we need to create basic partitions (EFI, boot, root)
   local need_efi=true
   local need_boot=true
-  local need_root=true
 
   # Check existing partitions
   if [ ${#EFI_PARTITIONS[@]} -gt 0 ]; then
@@ -25,11 +36,22 @@ partition_disks() {
     need_boot=false
   fi
 
-  # For now, assume we need root if we need boot
-  need_root=$need_boot
+  # Creating the layout rewrites the whole partition table, so a partial one cannot be completed
+  # without destroying what is there.
+  if [ "$need_efi" != "$need_boot" ]; then
+    echo "Error: the target has only some of the EFI and BOOT partitions;"
+    echo "       wipe the disk for a fresh install, or provide the complete layout"
+    return 1
+  fi
 
-  # If we need basic partitions, create them on first available disk
-  if [ "$need_efi" = true ] || [ "$need_boot" = true ] || [ "$need_root" = true ]; then
+  # A complete existing layout is reused, which needs its ROOT partition too
+  if [ "$need_efi" = false ] && ! find_root_partition; then
+    echo "Error: the existing EFI and BOOT partitions have no ROOT partition next to them"
+    return 1
+  fi
+
+  # If we need basic partitions, create them on the target disk
+  if [ "$need_efi" = true ]; then
     echo "Creating basic partitions (EFI, boot, root)..."
 
     # An explicit TARGET_DISK wins; guessing a disk could repartition the wrong one.

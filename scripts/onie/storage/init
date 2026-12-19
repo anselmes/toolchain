@@ -11,7 +11,8 @@
 on_target_disk() {
   local device="$1"
   [ -z "${TARGET_DISK:-}" ] && return 0
-  [ "$(lsblk -no PKNAME "$device" 2>/dev/null | head -n 1)" = "$(basename "${TARGET_DISK}")" ]
+  # by-id and by-path names are symlinks; PKNAME is the kernel name
+  [ "$(lsblk -no PKNAME "$device" 2>/dev/null | head -n 1)" = "$(basename "$(readlink -f "${TARGET_DISK}")")" ]
 }
 
 # Function to check if disk contains partitions
