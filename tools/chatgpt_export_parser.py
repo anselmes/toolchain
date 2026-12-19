@@ -47,11 +47,22 @@ def infer_category(
     return "General"
 
 
+WINDOWS_RESERVED = frozenset(
+    {"CON", "PRN", "AUX", "NUL"}
+    | {f"{device}{n}" for device in ("COM", "LPT") for n in range(1, 10)}
+)
+
+
 def sanitize_filename(name: str) -> str:
     """Replace characters that are invalid in filenames and cap the length at 100."""
     # Control characters (NUL included) cannot be part of a file name on any platform
     name = re.sub(r'[\\/*?:"<>|\x00-\x1f\x7f]', "_", name).strip()
-    return name[:100]
+    name = name[:100].rstrip(
+        ". "
+    )  # Windows drops trailing dots and spaces, so "foo." collides
+    if name.split(".", 1)[0].upper() in WINDOWS_RESERVED:
+        name = f"_{name}"  # CON, NUL, COM1 ... are devices on Windows, with or without an extension
+    return name
 
 
 def safe_directory(name: str) -> str:
@@ -244,7 +255,7 @@ def parse_chat_export(
 
     written: set[str] = set()
     for chat in chats:
-        title = sanitize_filename(chat.get("title") or "untitled")
+        title = sanitize_filename(chat.get("title") or "") or "untitled"
         messages = chat.get("mapping", {})
 
         # Extract message content for category inference

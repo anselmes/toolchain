@@ -29,6 +29,7 @@ import shutil
 import subprocess  # nosec B404
 import sys
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 LOG = logging.getLogger("toolchain.git-resign-stack")
@@ -215,6 +216,31 @@ def require_no_other_branches_in_range(branches: list[Branch], base: str) -> Non
         )
 
 
+def require_branches_not_in_other_worktrees(branches: list[Branch]) -> None:
+    """Refuse to run while a stack branch is checked out in another worktree.
+
+    ``git branch -f`` will not move a branch that another worktree has checked out, so the
+    rewrite would fail after this worktree was already detached, and restore() would fail the
+    same way.
+    """
+    here = Path(git("rev-parse", "--show-toplevel")).resolve()
+    stack = {f"refs/heads/{b.name}" for b in branches}
+    busy: list[str] = []
+    path: Path | None = None
+    for line in git("worktree", "list", "--porcelain").splitlines():
+        if line.startswith("worktree "):
+            path = Path(line.removeprefix("worktree ")).resolve()
+        elif line.startswith("branch ") and path != here:
+            ref = line.removeprefix("branch ")
+            if ref in stack:
+                busy.append(f"{ref.removeprefix('refs/heads/')} (in {path})")
+    if busy:
+        raise ResignError(
+            f"stack branch(es) checked out in another worktree: {', '.join(busy)}; "
+            "check out something else there (or remove that worktree), then run again"
+        )
+
+
 def restore(branches: list[Branch], original_ref: str) -> None:
     """Put every branch back on its original tip and return to where we started."""
     abort = ["git", "rebase", "--abort"]
@@ -302,10 +328,11 @@ def verify(
             problems.append(f"{upper.name} no longer contains {lower.name}")
     for line in git(
         "log",
-        "--format=%H|%an <%ae>|%cn <%ce>|%G?",
+        "--format=%H%x00%an <%ae>%x00%cn <%ce>%x00%G?",
         f"{git('merge-base', base, top)}..{top}",
     ).splitlines():
-        sha, author, committer, status = line.split("|")
+        # NUL cannot occur in a name or email, unlike "|"
+        sha, author, committer, status = line.split("\x00")
         if committer != f"{name} <{email}>":
             problems.append(f"{sha[:12]} committer is {committer}")
         if reset_author and author != f"{name} <{email}>":
@@ -418,6 +445,7 @@ def main(argv: list[str] | None = None) -> int:
         branches = snapshot(args.remote, order_as_stack(args.remote, names))
         require_branches_at_remote_tips(branches)
         require_no_other_branches_in_range(branches, base)
+        require_branches_not_in_other_worktrees(branches)
         LOG.info(
             "%d branches on %s, top %s; signing as %s <%s>",
             len(branches),

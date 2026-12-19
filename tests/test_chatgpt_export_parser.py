@@ -199,6 +199,15 @@ class SanitizeFilenameTests(unittest.TestCase):
         self.assertEqual(parser.sanitize_filename('a/b:c*?"<>|d'), "a_b_c______d")
         self.assertEqual(len(parser.sanitize_filename("x" * 300)), 100)
 
+    def test_windows_reserved_names_and_trailing_dots_are_made_safe(self) -> None:
+        for reserved in ("CON", "nul", "Com1", "lpt9.txt", "aux.v2"):
+            self.assertEqual(parser.sanitize_filename(reserved), f"_{reserved}")
+        self.assertEqual(parser.sanitize_filename("foo."), "foo")
+        self.assertEqual(parser.sanitize_filename("foo. . "), "foo")
+        self.assertEqual(parser.sanitize_filename("console"), "console")
+        self.assertEqual(parser.sanitize_filename("COM0"), "COM0")
+        self.assertEqual(parser.safe_directory("CON"), "_CON")
+
     def test_control_characters_are_replaced(self) -> None:
         self.assertEqual(parser.sanitize_filename("a\x00b\nc\x7fd"), "a_b_c_d")
         self.assertEqual(parser.safe_directory("Bad\x00Name"), "Bad_Name")

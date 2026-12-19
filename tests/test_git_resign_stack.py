@@ -234,6 +234,53 @@ class OtherBranchesTests(RepoCase):
         resign.require_no_other_branches_in_range(branches, "origin/main")
 
 
+class WorktreeTests(RepoCase):
+    def test_a_stack_branch_checked_out_elsewhere_is_refused(self) -> None:
+        self.push_branch("a")
+        self.push_branch("b")
+        other = self.work.parent / "other-worktree"
+        git(self.work, "worktree", "add", "-q", str(other), "a")
+        git(self.work, "fetch", "-q")
+        branches = resign.snapshot("origin", ["a", "b"])
+        with self.assertRaises(resign.ResignError) as ctx:
+            resign.require_branches_not_in_other_worktrees(branches)
+        self.assertIn("a (in ", str(ctx.exception))
+        self.assertNotIn("b (in ", str(ctx.exception))
+
+    def test_the_current_worktree_and_unrelated_branches_pass(self) -> None:
+        self.push_branch("a")
+        git(self.work, "checkout", "-q", "a")
+        other = self.work.parent / "other-worktree"
+        git(self.work, "worktree", "add", "-q", str(other), "-b", "unrelated")
+        git(self.work, "fetch", "-q")
+        resign.require_branches_not_in_other_worktrees(resign.snapshot("origin", ["a"]))
+
+
+class DelimiterTests(unittest.TestCase):
+    def test_verify_parses_names_containing_a_pipe(self) -> None:
+        name, email = "A|B", "a|b@example.com"
+        who = f"{name} <{email}>"
+        calls: list[tuple[str, ...]] = []
+
+        def fake_git(*args: str, **_: object) -> str:
+            calls.append(args)
+            if args[0] == "log":
+                return f"{'a' * 40}\x00{who}\x00{who}\x00G"
+            if args[0] == "cat-file":
+                return "tree x\ngpgsig y\n\nmsg"
+            return "t1" if args[0] == "rev-parse" and "^{tree}" in args[1] else "new"
+
+        branches = [resign.Branch("a", "old", "t1")]
+        with (
+            mock.patch.object(resign, "git", fake_git),
+            mock.patch.object(resign, "succeeds", return_value=True),
+        ):
+            resign.verify(branches, "main", name, email, True, True)
+        log = next(c for c in calls if c[0] == "log")
+        self.assertIn("%x00", log[1])
+        self.assertNotIn("|", log[1])
+
+
 class RewriteGuardTests(unittest.TestCase):
     """Anything that fails after the rewrite, even counting commits, must restore the branches."""
 
@@ -257,6 +304,7 @@ class RewriteGuardTests(unittest.TestCase):
             mock.patch.object(resign, "order_as_stack", return_value=["a"]),
             mock.patch.object(resign, "require_branches_at_remote_tips"),
             mock.patch.object(resign, "require_no_other_branches_in_range"),
+            mock.patch.object(resign, "require_branches_not_in_other_worktrees"),
             mock.patch.object(resign, "rewrite"),
             mock.patch.object(resign, "verify"),
             mock.patch.object(resign, "safe_restore", restore),
