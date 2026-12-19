@@ -211,6 +211,17 @@ class InterruptedPushTests(unittest.TestCase):
         self.assertIn("b (old tip old-b)", message)
         self.assertIn("--force-with-lease", message)
 
+    def test_an_os_error_starting_a_push_gives_the_recovery_instructions(self) -> None:
+        results = [mock.Mock(returncode=0), OSError("resource busy")]
+        with mock.patch.object(resign, "_run", side_effect=results):
+            with self.assertRaises(resign.ResignError) as ctx:
+                resign.push(self.branches, "origin")
+        message = str(ctx.exception)
+        self.assertIn("could not start the push of b (resource busy)", message)
+        self.assertIn("Already pushed: a", message)
+        self.assertIn("b (old tip old-b)", message)
+        self.assertIn("--force-with-lease", message)
+
 
 class OtherBranchesTests(RepoCase):
     def test_a_branch_inside_the_rewritten_range_is_refused(self) -> None:

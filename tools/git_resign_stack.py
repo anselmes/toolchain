@@ -351,7 +351,7 @@ def verify(
 
 
 def push(branches: list[Branch], remote: str) -> None:
-    """Push bottom-up; a failure or Ctrl-C names the branches pushed and the ones left to push."""
+    """Push bottom-up; a failure, an OS error or Ctrl-C names the branches pushed and the ones left to push."""
     for done, b in enumerate(branches):
         LOG.info("pushing %s", b.name)
         argv = [
@@ -370,6 +370,8 @@ def push(branches: list[Branch], remote: str) -> None:
                 f"interrupted while pushing {b.name}, which may or may not have reached "
                 f"{remote} (check with `git ls-remote {remote} {b.name}`)"
             )
+        except OSError as error:
+            problem = f"could not start the push of {b.name} ({error})"
         if problem:
             pushed = ", ".join(p.name for p in branches[:done]) or "none"
             left = ", ".join(f"{p.name} (old tip {p.old_tip})" for p in branches[done:])
