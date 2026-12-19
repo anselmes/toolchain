@@ -1,0 +1,22 @@
+[MASTER]
+py-version = 3.14
+
+[MESSAGES CONTROL]
+# Docstrings are written where they help a reader (public helpers), not on every test method.
+# The remaining checks are structural limits that the small single-file tools do not need.
+disable =
+    missing-module-docstring,
+    missing-class-docstring,
+    missing-function-docstring,
+    too-many-arguments,
+    too-many-positional-arguments,
+    too-many-locals,
+    too-many-branches,
+    too-many-statements,
+    too-few-public-methods,
+    too-many-lines,
+    broad-exception-caught,
+    logging-fstring-interpolation
+
+[FORMAT]
+max-line-length = 120
