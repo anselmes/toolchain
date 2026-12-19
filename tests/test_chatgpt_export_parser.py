@@ -2,12 +2,174 @@
 # Copyright (c) 2026 Schubert Anselme <schubert@anselm.es>
 
 import json
+import os
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from tools import chatgpt_export_parser as parser
 from tools.common import ToolError
+
+
+class SymlinkTests(unittest.TestCase):
+    """The export must stay inside the output directory, whatever the tree already holds."""
+
+    chat = {"title": "plain", "create_time": 1_700_000_000, "mapping": {}}
+
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.source = self.root / "c.json"
+        self.source.write_text(json.dumps([self.chat]), encoding="utf-8")
+        self.out = self.root / "out"
+        self.outside = self.root / "outside"
+        self.outside.mkdir()
+        self.month = self.out / "2023" / "November"
+
+    def export(self, out: Path | None = None) -> None:
+        parser.parse_chat_export(self.source, out or self.out)
+
+    def test_a_symlinked_category_directory_is_refused(self) -> None:
+        self.month.mkdir(parents=True)
+        (self.month / "General").symlink_to(self.outside)
+        with self.assertRaises(ToolError) as caught:
+            self.export()
+        self.assertIn("symlink", str(caught.exception))
+        self.assertEqual(list(self.outside.iterdir()), [])
+
+    def test_a_symlinked_year_directory_is_refused(self) -> None:
+        self.out.mkdir()
+        (self.out / "2023").symlink_to(self.outside)
+        with self.assertRaises(ToolError):
+            self.export()
+        self.assertEqual(list(self.outside.iterdir()), [])
+
+    def test_a_symlinked_destination_file_is_not_overwritten(self) -> None:
+        target = self.outside / "precious.txt"
+        target.write_text("keep me", encoding="utf-8")
+        (self.month / "General").mkdir(parents=True)
+        (self.month / "General" / "plain.md").symlink_to(target)
+        with self.assertRaises(ToolError):
+            self.export()
+        self.assertEqual(target.read_text(encoding="utf-8"), "keep me")
+
+    def test_a_dangling_destination_symlink_is_not_followed(self) -> None:
+        (self.month / "General").mkdir(parents=True)
+        (self.month / "General" / "plain.md").symlink_to(self.outside / "new.txt")
+        with self.assertRaises(ToolError):
+            self.export()
+        self.assertFalse((self.outside / "new.txt").exists())
+
+    def test_a_symlinked_output_directory_is_the_users_choice(self) -> None:
+        link = self.root / "link"
+        link.symlink_to(self.outside)
+        self.export(link)
+        self.assertTrue(
+            (self.outside / "2023" / "November" / "General" / "plain.md").is_file()
+        )
+
+    @unittest.skipUnless(hasattr(os, "O_NOFOLLOW"), "needs O_NOFOLLOW")
+    def test_o_nofollow_alone_stops_a_symlinked_destination(self) -> None:
+        target = self.outside / "precious.txt"
+        target.write_text("keep me", encoding="utf-8")
+        (self.month / "General").mkdir(parents=True)
+        (self.month / "General" / "plain.md").symlink_to(target)
+        # Blind the explicit checks: only O_NOFOLLOW is left to refuse, and open() fails.
+        with mock.patch.object(Path, "is_symlink", return_value=False):
+            with self.assertRaises(ToolError) as caught:
+                self.export()
+        self.assertIn("cannot write", str(caught.exception))
+        self.assertEqual(target.read_text(encoding="utf-8"), "keep me")
+
+    def test_the_resolve_check_is_a_backstop_for_the_component_check(self) -> None:
+        self.month.mkdir(parents=True)
+        (self.month / "General").symlink_to(self.outside)
+        with mock.patch.object(Path, "is_symlink", return_value=False):
+            with self.assertRaises(ToolError) as caught:
+                self.export()
+        self.assertIn("resolves outside", str(caught.exception))
+        self.assertEqual(list(self.outside.iterdir()), [])
+
+    def test_the_explicit_check_covers_platforms_without_o_nofollow(self) -> None:
+        target = self.outside / "precious.txt"
+        target.write_text("keep me", encoding="utf-8")
+        (self.month / "General").mkdir(parents=True)
+        (self.month / "General" / "plain.md").symlink_to(target)
+        with mock.patch.object(os, "O_NOFOLLOW", 0, create=True):
+            with self.assertRaises(ToolError):
+                self.export()
+        self.assertEqual(target.read_text(encoding="utf-8"), "keep me")
+
+    def test_a_hard_linked_destination_is_not_rewritten(self) -> None:
+        victim = self.outside / "victim.txt"
+        victim.write_text("keep me", encoding="utf-8")
+        (self.month / "General").mkdir(parents=True)
+        os.link(victim, self.month / "General" / "plain.md")
+        with self.assertRaises(ToolError) as caught:
+            self.export()
+        self.assertIn("single link", str(caught.exception))
+        self.assertEqual(victim.read_text(encoding="utf-8"), "keep me")
+
+    def test_an_existing_regular_file_is_still_overwritten(self) -> None:
+        (self.month / "General").mkdir(parents=True)
+        target = self.month / "General" / "plain.md"
+        target.write_text(
+            "old content that is longer than the new header", encoding="utf-8"
+        )
+        self.export()
+        self.assertTrue(target.read_text(encoding="utf-8").startswith("# plain\n"))
+        self.assertNotIn("old content", target.read_text(encoding="utf-8"))
+
+    def test_a_symlink_planted_at_a_duplicate_name_is_refused(self) -> None:
+        second = {**self.chat, "title": "plain"}
+        self.source.write_text(json.dumps([self.chat, second]), encoding="utf-8")
+        target = self.outside / "precious.txt"
+        target.write_text("keep me", encoding="utf-8")
+        (self.month / "General").mkdir(parents=True)
+        (self.month / "General" / "plain (2).md").symlink_to(target)
+        with self.assertRaises(ToolError):
+            self.export()
+        self.assertEqual(target.read_text(encoding="utf-8"), "keep me")
+
+    def test_a_relative_output_directory_works(self) -> None:
+        previous = Path.cwd()
+        os.chdir(self.root)
+        self.addCleanup(os.chdir, previous)
+        parser.parse_chat_export(self.source, Path("rel"))
+        self.assertTrue(
+            (self.root / "rel" / "2023" / "November" / "General" / "plain.md").is_file()
+        )
+
+    def test_errors_creating_or_opening_are_tool_errors(self) -> None:
+        self.out.mkdir()
+        (self.out / "2023").write_text(
+            "a file where a directory belongs", encoding="utf-8"
+        )
+        with self.assertRaises(ToolError) as caught:
+            self.export()
+        self.assertIn("cannot create", str(caught.exception))
+        directory = self.out / "dir.md"
+        directory.mkdir()
+        with self.assertRaises(ToolError) as caught:
+            parser.open_inside(self.out, directory)
+        self.assertIn("cannot write", str(caught.exception))
+        with self.assertRaises(ToolError):
+            parser.open_inside(self.out, self.out / "a\x00b.md")
+
+    def test_open_inside_checks_the_path_before_creating_anything(self) -> None:
+        self.out.mkdir()
+        with self.assertRaises(ToolError):
+            parser.open_inside(self.out, self.out / ".." / "escaped" / "deep" / "x.md")
+        self.assertFalse((self.root / "escaped").exists())
+        with self.assertRaises(ToolError):
+            parser.open_inside(self.out, self.outside / "x.md")  # not under root at all
+
+    def test_open_inside_refuses_a_path_that_resolves_outside(self) -> None:
+        self.out.mkdir()
+        with self.assertRaises(ToolError):
+            parser.open_inside(self.out, self.out / ".." / "outside" / "x.md")
 
 
 class InferCategoryTests(unittest.TestCase):

@@ -5,11 +5,13 @@
 
 import argparse
 import json
+import os
 import re
+import stat
 from collections.abc import Sequence
 from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import IO, Any
 
 from tools.common import (
     Settings,
@@ -128,6 +130,79 @@ def validate_conversation(chat: dict, source: Path) -> None:
                 raise fail("has a content part whose text is not a string")
 
 
+def open_inside(root: Path, path: Path) -> IO[str]:
+    """Open ``path`` under ``root`` for writing, refusing to go through symlinks or links.
+
+    ``safe_directory`` only keeps names from climbing out lexically; a symlink that already sits
+    in the output tree (a year, month or category directory, or the file itself) would still
+    send the export somewhere else. In order: ``path`` must lie lexically under ``root`` with no
+    ``..`` part; no existing component below ``root`` may be a symlink (missing ones are
+    created); as a backstop the resolved parent must lie inside the resolved ``root``; the
+    destination may not be a symlink; and it is opened with O_NOFOLLOW where the platform has
+    it, which also closes the race on the last component. An existing regular file is truncated
+    and rewritten, as with ``open(path, "w")``, but a file with other hard links or a special
+    file is refused. ``root`` itself may be a symlink (it is followed): the user chose it.
+
+    Not covered: a local attacker who swaps a directory for a symlink between these checks
+    and the open, which only a ``dir_fd`` walk would stop.
+
+    Returns a UTF-8 text file the caller owns and closes. Raises ``ToolError`` for every
+    refusal and for any error creating the directories or opening the file.
+    """
+    try:
+        parts = path.relative_to(root).parts[:-1]
+    except ValueError as error:
+        raise ToolError(f"{path} is not inside {root}") from error
+    if ".." in parts:
+        raise ToolError(f"{path} climbs out of {root}; refusing to write there")
+    current = root
+    for part in parts:
+        current /= part
+        if current.is_symlink():
+            raise ToolError(
+                f"{current} is a symlink; refusing to write the export through it"
+            )
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        parent_inside = path.parent.resolve().is_relative_to(root.resolve())
+    except OSError as error:
+        raise ToolError(
+            f"cannot create {path.parent}: {error.strerror or error}"
+        ) from error
+    if not parent_inside:
+        raise ToolError(
+            f"{path.parent} resolves outside {root}; refusing to write there"
+        )
+    # explicit check for a clear message and for platforms without O_NOFOLLOW
+    if path.is_symlink():
+        raise ToolError(f"{path} is a symlink; refusing to write the export through it")
+    # No O_TRUNC yet: it would rewrite a hard-linked file before it can be checked. O_BINARY
+    # (Windows only) keeps the C runtime from translating newlines a second time.
+    flags = (
+        os.O_WRONLY
+        | os.O_CREAT
+        | getattr(os, "O_NOFOLLOW", 0)
+        | getattr(os, "O_BINARY", 0)
+    )
+    try:
+        descriptor = os.open(path, flags, 0o666)
+    except (OSError, ValueError) as error:  # ValueError: an embedded NUL in the name
+        raise ToolError(
+            f"cannot write {path}: {getattr(error, 'strerror', None) or error}"
+        ) from error
+    try:
+        status = os.fstat(descriptor)
+        if not stat.S_ISREG(status.st_mode) or status.st_nlink > 1:
+            raise ToolError(
+                f"{path} is not a plain file with a single link; refusing to overwrite it"
+            )
+        os.ftruncate(descriptor, 0)
+        return os.fdopen(descriptor, "w", encoding="utf-8")
+    except BaseException:
+        os.close(descriptor)
+        raise
+
+
 def parse_chat_export(
     input_path: Path,
     output_dir: Path,
@@ -197,9 +272,8 @@ def parse_chat_export(
             copy += 1
             output_path = output_path.with_name(f"{title} ({copy}).md")
         written.add(str(output_path).casefold())
-        output_path.parent.mkdir(parents=True, exist_ok=True)
 
-        with open(output_path, "w", encoding="utf-8") as out:
+        with open_inside(output_dir, output_path) as out:
             out.write(f"# {title}\n")
             out.write(f"_Created: {date_str}_\n")
             out.write(f"_Category: {category}_\n\n")
