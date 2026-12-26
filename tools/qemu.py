@@ -338,8 +338,8 @@ def parse_args(argv: Sequence[str] | None) -> tuple[argparse.Namespace, list[str
     )
     parser.add_argument(
         "--bios",
-        help="firmware to boot; 'none' uses QEMU's built-in (default: built U-Boot, else UEFI "
-        "found on the host, else QEMU's built-in)",
+        help="firmware to boot; 'none' uses QEMU's built-in (default: built U-Boot, else on "
+        "arm64 UEFI found on the host, else QEMU's built-in)",
     )
     parser.add_argument(
         "--uboot-dir", help=f"U-Boot tree (default {DEFAULT_UBOOT_DIR})"

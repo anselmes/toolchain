@@ -20,8 +20,11 @@ for charts, container images, VMs and certificates, plus shell scripts for ONIE 
 
 ## Features
 
-- **Python tools** in [`tools/`](tools/), managed with uv and using only the standard library.
-- **Layered configuration**: every tool except `git-resign-stack` reads a command-line flag, then an
+- **One `tools` command** for the Python tools in [`tools/`](tools/), managed with uv and using only the
+  standard library.
+- **Standalone commands** installed alongside it: `flash-esp`, `chatgpt-export-parser` and
+  `git-resign-stack` (the `git resign-stack` subcommand).
+- **Layered configuration**: every command except `git resign-stack` reads a command-line flag, then an
   environment variable, then an optional JSON file, then a neutral default. Nothing identity-specific is hardcoded.
 - **Shell scripts** in [`scripts/`](scripts/) for the dev container, ONIE installers and host helpers.
 - **Quality gates**: Trunk linting, pre-commit hooks, signed commits, and GitHub Actions CI with
@@ -29,26 +32,69 @@ for charts, container images, VMs and certificates, plus shell scripts for ONIE 
 
 ## Prerequisites
 
-The Python tools need [uv](https://docs.astral.sh/uv/) and Python 3.14 or later. Each tool also calls
-external programs, which are checked when it starts:
+The Python tools need [uv](https://docs.astral.sh/uv/) and Python 3.14 or later. Each command also calls
+external programs, and reports a missing one by name:
 
-| Tool               | External programs                                  |
+| Command            | External programs                                  |
 | ------------------ | -------------------------------------------------- |
-| `chart`            | `helm`                                             |
-| `container`        | `docker` (buildx), `cosign` (when signing)         |
-| `qemu`             | `qemu-system-*`, `swtpm` (unless no TPM)           |
-| `libvirt`          | `virt-install`, `virsh`, `qemu-img`                |
-| `sandbox`          | `docker`                                           |
-| `genca`            | `cfssl`, `cfssljson`, `openssl`                    |
+| `tools chart`      | `helm`, `cosign` (when signing)                    |
+| `tools container`  | `docker` (buildx), `cosign` (when signing)         |
+| `tools qemu`       | `qemu-system-*`, `swtpm` (unless no TPM)           |
+| `tools libvirt`    | `virt-install`, `virsh`, `qemu-img`                |
+| `tools sandbox`    | `docker`, or Apple `container`                     |
+| `tools genca`      | `cfssl`, `cfssljson`, `openssl`                    |
 | `flash-esp`        | `esptool`                                          |
-| `git-resign-stack` | `git` 2.38 or later, `gh` (only to read the stack) |
+| `git resign-stack` | `git` 2.38 or later, `gh` (only to read the stack) |
 
 ## Installation
+
+Installing the wheel provides four commands: `tools`, `flash-esp`, `chatgpt-export-parser` and
+`git-resign-stack`.
+
+### Get the wheel
+
+Download it from a [GitHub release](https://github.com/anselmes/toolchain/releases) that has one attached,
+and verify its build provenance:
+
+```bash
+gh release download <tag> --repo anselmes/toolchain --pattern '*.whl' --dir dist
+gh attestation verify dist/toolchain-*.whl --repo anselmes/toolchain \
+  --signer-workflow anselmes/toolchain/.github/workflows/attest.yml
+```
+
+Or build it from a checkout:
 
 ```bash
 git clone git@github.com:anselmes/toolchain.git
 cd toolchain
-uv sync
+make build
+```
+
+### Install
+
+```bash
+# Isolated (recommended): its own uv-managed environment, with only these commands
+# in uv's tool directory (~/.local/bin). No system Python involved and no dependency conflicts.
+uv tool install dist/toolchain-*.whl
+uv tool update-shell # adds that directory to PATH if it is missing; then open a new shell
+
+# System-wide: into the system Python's site-packages. It needs a system Python 3.14
+# or later. `--break-system-packages` overrides the PEP 668 guard that Homebrew and
+# Debian Pythons set to prevent exactly this, since it can conflict with other
+# packages there. Prefer `uv tool install` unless you have a specific reason.
+# Where that directory belongs to root, as on Linux distributions, prefix with `sudo`.
+uv pip install dist/toolchain-*.whl --system --break-system-packages
+```
+
+From a checkout, `make install` builds the wheel, runs the isolated install and then `uv tool update-shell`.
+Open a new shell afterwards.
+
+### Uninstall
+
+```bash
+uv tool uninstall toolchain # isolated; same as `make uninstall`
+
+uv pip uninstall toolchain --system --break-system-packages # system-wide
 ```
 
 Alternatively, open the repository in Visual Studio Code and choose "Reopen in Container" to use the dev
@@ -57,19 +103,22 @@ after creation.
 
 ## Usage
 
-Run a tool with `uv run <tool>`, for example `uv run chart --help`.
+Run `tools <command>`, for example `tools chart --help`, or one of the standalone commands. From a
+checkout, without installing, prefix them with `uv run`. `tools --help` lists the commands and `tools --version` prints the version.
 
-| Tool                    | Purpose                                                             |
+| Command                 | Purpose                                                             |
 | ----------------------- | ------------------------------------------------------------------- |
-| `chart`                 | Lint, package and push Helm charts, with groups declared in JSON    |
-| `container`             | Build multi-architecture images, push them, and sign them by digest |
-| `qemu`                  | Launch an x86_64, arm64 or riscv64 VM with an optional swtpm TPM    |
-| `libvirt`               | Define and start a libvirt VM, or print its XML, with extra NICs    |
-| `sandbox`               | Manage a privileged Docker sandbox for development                  |
-| `genca`                 | Create a root and an intermediate CA with cfssl                     |
+| `tools chart`           | Lint, package and push Helm charts, with groups declared in JSON    |
+| `tools container`       | Build multi-architecture images, push them, and sign them by digest |
+| `tools qemu`            | Launch an x86_64, arm64 or riscv64 VM with an optional swtpm TPM    |
+| `tools libvirt`         | Define and start a libvirt VM, or print its XML, with extra NICs    |
+| `tools sandbox`         | Manage a privileged sandbox container                               |
+| `tools genca`           | Create a root and an intermediate CA with cfssl                     |
 | `flash-esp`             | Flash an ESP-IDF build to an ESP32                                  |
-| `git-resign-stack`      | Re-sign every commit of a stacked-branch set and push it            |
 | `chatgpt-export-parser` | Convert a ChatGPT export into categorized Markdown                  |
+| `git resign-stack`      | Re-sign every commit of a stacked-branch set and push it            |
+
+For `git resign-stack` usage, run `git resign-stack -h` (`--help` makes Git look for a man page).
 
 ### Configuration
 
@@ -79,44 +128,50 @@ default. The few settings with no default, such as the registry to push to, are 
 the action that needs them. Convert YAML to JSON first with `yq -o=json`. Examples are in
 [`hack/chart.json`](hack/chart.json) and [`hack/container.json`](hack/container.json).
 
-- `chart` treats each directory of the working directory that holds `<chart>/Chart.yaml` as a group
+- `tools chart` treats each directory of the working directory that holds `<chart>/Chart.yaml` as a group
   and pushes it to `<registry>/<group>`; `groups` and `exclude` can be set in a config file only.
-- `container` builds locally with no repository; `--repository` is needed only with `--upload`, and the
+- `tools container` builds locally with no repository; `--repository` is needed only with `--upload`, and the
   source label defaults to the `origin` remote.
-- `chart` and `container` sign what they push with `cosign`, by digest; pass `--no-sign` to skip.
-- `qemu` boots the U-Boot build if present, otherwise the UEFI firmware bundled with QEMU (and
-  `/usr/share/AAVMF` for arm64). When none exists it uses QEMU's built-in firmware, except on
-  arm64, which has none: it warns that the VM will not boot, so pass `--bios` or install QEMU's
-  edk2 firmware. `--bios none` forces the built-in firmware. Firmware is looked up under the QEMU
-  install and `/usr/share/qemu`. `--nographic` opens no window and puts the guest console on your
+- `tools chart` and `tools container` sign what they push with `cosign`, by digest; pass `--no-sign` to skip.
+- `tools qemu` boots the U-Boot build if present. Otherwise, on arm64 only, it looks for UEFI firmware
+  under the QEMU install, `/usr/share/qemu` and `/usr/share/AAVMF`; other architectures use QEMU's
+  built-in firmware. arm64 has no built-in firmware, so when no firmware is found it warns that the VM will not
+  boot: pass `--bios` or install QEMU's edk2 firmware. `--bios none` forces the built-in firmware.
+  `--nographic` opens no window and puts the guest console on your
   terminal (quit with Ctrl-A X).
-- `libvirt` attaches a prebuilt cloud-init (NoCloud, volume label `cidata`) ISO with `--seed-iso`, as a
+- `tools libvirt` attaches a prebuilt cloud-init (NoCloud, volume label `cidata`) ISO with `--seed-iso`, as a
   persistent read-only SCSI cdrom. It does not build the ISO, and there is no default path.
-- `libvirt` fails early when the domain already exists (skipped with `--print`). Use `--destroy` to stop
+- `tools libvirt` fails early when the domain already exists (skipped with `--print`). Use `--destroy` to stop
   the VM and undefine it with its NVRAM (plain `virsh undefine` refuses a UEFI domain), `--destroy
 --delete-disks` to also delete its disk images (kept by default, and any disk another domain uses is
   spared), or another `--name`. A kept `<name>.qcow2` is reused when you create the VM again.
   `--no-tpm` leaves the VM without any TPM, so it starts without `swtpm`.
-- `libvirt --interface SPEC` (repeatable) adds NICs: `udp,PORT,LOCAL` for a point-to-point link (give two
+- `tools libvirt --interface SPEC` (repeatable) adds NICs: `udp,PORT,LOCAL` for a point-to-point link (give two
   VMs mirrored ports; only `udp` takes `address=`), `network,NAME`, `bridge,NAME` or `user`, each with
   optional `mac=`, `model=` and `boot=N`. Generated MACs use the `52:54:00` prefix. The management NIC
   comes from `--vmnet`: `shared` (the default on macOS), `host` or `bridged` need root, while `none` uses
   QEMU user-mode networking and runs without `sudo` (the default elsewhere; vmnet exists only on macOS).
   `bridged` also needs `--bridge-if` naming the host interface. `--local` and `--public` add extra vmnet
   NICs and cannot combine with `--vmnet none`. A config file can list the same specs under `interfaces`.
-  `qemu --net bridge` likewise needs `--bridge-if`, and an unknown `--net` type is an error.
-- `sandbox` mounts the current directory unless you pass `--workspace`.
+  `tools qemu --net bridge` likewise needs `--bridge-if`, and an unknown `--net` type is an error.
+- `tools sandbox` uses Docker unless you pass `--runtime container` (or set `TOOLCHAIN_SANDBOX_RUNTIME`) for
+  Apple's [`container`](https://github.com/apple/container), after `container system start`.
+  - With Docker, it mounts the current directory, or `--workspace`, into a privileged container.
+  - With Apple `container`, it creates a [container machine](https://github.com/apple/container/blob/main/docs/container-machine.md),
+    which boots the image's `/sbin/init` and keeps its disk until `--cleanup`. The workspace must be under your
+    home directory, `--container-workspace` does not apply, and shells run as your own user unless you pass
+    `--user`.
+  - A container machine is far less isolated than a container: it mounts your whole home directory read-write,
+    forwards your SSH agent and gives your user passwordless `sudo`. Use only images you trust.
 
 ```bash
-uv run chart --registry oci://ghcr.io/example/charts --group service --upload
-uv run container --repository ghcr.io/example --image web --upload
-uv run qemu disk.img --arm64 -- -vnc :1
+tools chart --registry oci://ghcr.io/example/charts --group service --upload
+tools container --repository ghcr.io/example --image web --upload
+tools qemu disk.img --arm64 -- -vnc :1
 ```
 
-Arguments for QEMU itself go after `--`. [`scripts/chart.sh`](scripts/chart.sh) and
-[`scripts/container.sh`](scripts/container.sh) are thin wrappers around the `chart` and `container`
-tools for existing callers. The registry the old chart script pushed to by default is
-`registry` in [`hack/chart.json`](hack/chart.json); pass `--config hack/chart.json`, or set `REGISTRY`.
+Arguments for QEMU itself go after `--`. [`hack/chart.json`](hack/chart.json) holds the registry and chart
+groups this organization pushes to; pass it with `--config hack/chart.json`.
 
 ### Shell scripts
 
@@ -136,6 +191,8 @@ tools for existing callers. The registry the old chart script pushed to by defau
 
 ```bash
 make help    # list targets
+make build   # wheel in dist/
+make install # build, then install with uv tool
 make test    # unit tests (uv run python -m unittest)
 make lint    # trunk check
 make fmt     # trunk fmt
