@@ -51,53 +51,41 @@ def domain_xml(disk: Path) -> str:
     )
 
 
-def guest_xml(extra: str = "", disks: int = 1) -> str:
-    """The devices virt-install gives an ARM guest, as far as PCIe ports go."""
-    disk = '<disk device="disk"><target bus="virtio"/></disk>'
-    return (
-        f"<domain><devices>{disk * disks}"
-        '<controller type="usb" model="qemu-xhci"/>'
-        '<channel><target type="virtio"/></channel>'
-        '<watchdog model="i6300esb"/><memballoon model="virtio"/><rng model="virtio"/>'
-        f'<tpm model="tpm-tis"/>{extra}</devices></domain>'
-    )
-
-
-SEED = '<disk device="cdrom"><target bus="scsi"/></disk>'
-NIC = '<interface type="udp"><model type="virtio"/></interface>'
+def ports_xml(count: int) -> str:
+    port = '<controller type="pci" model="pcie-root-port"/>'
+    return f"<domain><devices>{port * count}</devices></domain>"
 
 
 class PciePortTests(unittest.TestCase):
+    def define(self, ports: int) -> list[list[str]]:
+        calls: list[list[str]] = []
+
+        def fake_run(command: list, **_: object) -> mock.Mock:
+            calls.append([str(part) for part in command])
+            return mock.Mock(returncode=0, stdout=ports_xml(ports))
+
+        with mock.patch.object(libvirt, "run", fake_run):
+            try:
+                libvirt.define_domain("vm0", Path("vm0.xml"))
+            except ToolError as error:
+                calls.append(["error", str(error)])
+        return calls
+
     def test_virt_install_is_told_to_add_only_eight_root_ports(self) -> None:
         cmd = libvirt.build_command(options(), SETTINGS, MACS)
         self.assertEqual(cmd[cmd.index("--controller") + 1], "num_pcie_root_ports=8")
 
-    def test_the_default_vm_uses_six_ports(self) -> None:
-        self.assertEqual(len(libvirt.pcie_port_users(guest_xml())), 6)
+    def test_a_domain_with_eight_ports_stays_defined(self) -> None:
+        self.assertEqual([call[1] for call in self.define(8)], ["define", "dumpxml"])
 
-    def test_eight_ports_are_accepted_and_nine_refused(self) -> None:
-        libvirt.check_pcie_ports(guest_xml(SEED + NIC))
-        with self.assertRaises(ToolError) as caught:
-            libvirt.check_pcie_ports(guest_xml(SEED + NIC + NIC))
-        self.assertIn("needs 9 PCIe ports", str(caught.exception))
+    def test_a_domain_with_nine_ports_is_undefined(self) -> None:
+        calls = self.define(9)
+        self.assertEqual(calls[2], ["virsh", "undefine", "--nvram", "vm0"])
+        self.assertIn("needs 9 PCIe root ports", calls[-1][1])
 
-    def test_every_extra_disk_takes_a_port(self) -> None:
-        libvirt.check_pcie_ports(guest_xml(disks=3))
+    def test_unreadable_xml_is_a_tool_error(self) -> None:
         with self.assertRaises(ToolError):
-            libvirt.check_pcie_ports(guest_xml(disks=4))
-
-    def test_the_scsi_controller_is_counted_once(self) -> None:
-        listed = SEED + SEED + '<controller type="scsi" model="virtio-scsi"/>'
-        self.assertEqual(len(libvirt.pcie_port_users(guest_xml(listed))), 7)
-
-    def test_conventional_nics_share_the_watchdog_bridge(self) -> None:
-        nic = '<interface type="user"><model type="e1000"/></interface>'
-        self.assertEqual(len(libvirt.pcie_port_users(guest_xml(nic + nic))), 6)
-
-    def test_extra_root_ports_in_the_xml_are_refused(self) -> None:
-        port = '<controller type="pci" model="pcie-root-port"/>'
-        with self.assertRaises(ToolError):
-            libvirt.check_pcie_ports(guest_xml(port * 14))
+            libvirt.root_ports("<domain/><domain/>")
 
 
 class BuildCommandTests(unittest.TestCase):
@@ -157,17 +145,28 @@ class BuildCommandTests(unittest.TestCase):
         cmd = libvirt.build_command(options(), SETTINGS, MACS)
         self.assertFalse(any("device=cdrom" in part for part in cmd))
 
-    def test_tpm_flag_and_cdrom(self) -> None:
-        cmd = libvirt.build_command(
-            options(no_tpm=True, cdrom=Path("u.iso")), SETTINGS, MACS
-        )
-        # virt-install adds a TPM by default, so --no-tpm has to ask for none.
+    def test_the_installer_is_a_cdrom_disk_booted_after_the_empty_disk(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            iso, seed = Path(tmp, "u.iso"), Path(tmp, "seed.iso")
+            iso.touch()
+            seed.touch()
+            cmd = libvirt.build_command(
+                options(no_tpm=True, cdrom=iso),
+                {**SETTINGS, "seed_iso": seed},
+                MACS,
+            )
+        self.assertNotIn("--cdrom", cmd)
+        cdroms = [part for part in cmd if "device=cdrom" in part]
+        self.assertIn("u.iso", cdroms[0])
+        self.assertIn("seed.iso", cdroms[1])
+        self.assertEqual(cmd[cmd.index("--boot") + 1], "hd,cdrom,menu=on")
         self.assertEqual(cmd[cmd.index("--tpm") + 1], "none")
-        self.assertEqual(cmd[cmd.index("--cdrom") + 1], "u.iso")
-        with_tpm = libvirt.build_command(options(), SETTINGS, MACS)
-        self.assertEqual(
-            with_tpm[with_tpm.index("--tpm") + 1], "model=tpm-tis,backend.version=2.0"
-        )
+
+    def test_a_missing_installer_is_an_error(self) -> None:
+        with self.assertRaises(ToolError):
+            libvirt.build_command(
+                options(cdrom=Path("/nonexistent.iso")), SETTINGS, MACS
+            )
 
 
 class XmlTests(unittest.TestCase):
@@ -717,6 +716,7 @@ class CliTests(unittest.TestCase):
         *,
         exists: bool = False,
         fail: Callable[[list[str]], bool] | None = None,
+        ports: int = 8,
     ) -> tuple[list[list[str]], dict[str, str]]:
         """Run ``cli`` with every external command faked; return the calls and defined XML."""
         calls: list[list[str]] = []
@@ -733,6 +733,8 @@ class CliTests(unittest.TestCase):
                     return mock.Mock(stdout=domain_xml(disk))
                 if command[:2] == ["virsh", "define"]:
                     defined["xml"] = Path(command[3]).read_text(encoding="utf-8")
+                if command[:2] == ["virsh", "dumpxml"]:
+                    return mock.Mock(stdout=ports_xml(ports), returncode=0)
                 if command[0] == "qemu-img":
                     Path(command[-2]).touch()
                 return mock.Mock(stdout="", returncode=0)
@@ -751,6 +753,11 @@ class CliTests(unittest.TestCase):
                     self.disk_left = disk.exists()
         return calls, defined
 
+    def test_too_many_ports_leaves_no_domain_and_no_disk(self) -> None:
+        with self.assertRaises(ToolError):
+            self.run_cli([], ports=9)
+        self.assertFalse(self.disk_left)
+
     def test_an_x86_host_is_refused(self) -> None:
         with mock.patch.object(libvirt.platform, "machine", return_value="x86_64"):
             with self.assertRaises(ToolError):
@@ -764,14 +771,17 @@ class CliTests(unittest.TestCase):
     def test_the_whole_flow_runs_in_order(self) -> None:
         calls, defined = self.run_cli(["--interface", "udp,1,2,mac=52:54:00:00:00:01"])
         self.assertEqual(
-            self.commands(calls), ["virt-install", "qemu-img", "define", "start"]
+            self.commands(calls),
+            ["virt-install", "qemu-img", "define", "dumpxml", "start"],
         )
         self.assertIn('<interface type="udp">', defined["xml"])
         self.assertIn("<qemu:override>", defined["xml"])
 
     def test_no_start_and_no_tpm(self) -> None:
         calls, defined = self.run_cli(["--no-start", "--no-tpm"])
-        self.assertEqual(self.commands(calls), ["virt-install", "qemu-img", "define"])
+        self.assertEqual(
+            self.commands(calls), ["virt-install", "qemu-img", "define", "dumpxml"]
+        )
         self.assertNotIn("<qemu:override>", defined["xml"])
 
     def test_config_interfaces_follow_the_flags_and_vmnet_comes_from_config(

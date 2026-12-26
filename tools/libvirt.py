@@ -40,8 +40,6 @@ DEFAULT_TCP_ADDRESS = "127.0.0.1"
 MAC_PREFIX = "52:54:00"  # the QEMU/libvirt prefix; locally administered, unicast
 # The guest firmware does not list block devices, from disk or CD, with more root ports than this.
 MAX_PCIE_ROOT_PORTS = 8
-# NIC models that sit on the shared pcie-to-pci bridge instead of taking a root port each.
-CONVENTIONAL_PCI_NICS = ("e1000", "rtl8139")
 VMNET_MODES = ("shared", "host", "bridged", "none")
 VMNET_BACKENDS = {
     "shared": "vmnet-shared",
@@ -281,71 +279,33 @@ def add_tpm_override(xml: str) -> str:
     return xml.replace("</domain>", TPM_OVERRIDE + "</domain>", 1)
 
 
-def pcie_port_users(xml: str) -> list[str]:
-    """One label for each device in ``xml`` that libvirt puts on its own PCIe root port.
+def root_ports(xml: str) -> int:
+    """How many PCIe root ports the domain has."""
+    try:
+        root = ElementTree.fromstring(xml)  # nosec B314
+    except ElementTree.ParseError as error:
+        raise ToolError(f"cannot read the domain XML: {error}") from error
+    return len(root.findall("./devices/controller[@model='pcie-root-port']"))
 
-    The virtio-mmio NICs passed on the QEMU command line and the tpm-tis TPM take none.
+
+def define_domain(name: str, definition: Path) -> None:
+    """Define the domain, and undefine it again if libvirt gave it too many root ports.
+
+    libvirt assigns the ports, adding more than were asked for when the devices need them, so
+    the count is only known once it has defined the domain.
     """
-    devices = ElementTree.fromstring(xml).find("devices")  # nosec B314
-    if devices is None:
-        return []
-    users: list[str] = []
-    buses: set[str] = set()
-    for disk in devices.findall("disk"):
-        target = disk.find("target")
-        bus = "" if target is None else target.get("bus", "")
-        buses.add(bus)
-        if bus == "virtio":
-            users.append("virtio disk")
-    controllers = [c.get("type") for c in devices.findall("controller")]
-    if any(
-        c.get("type") == "usb" and c.get("model") != "none"
-        for c in devices.findall("controller")
-    ):
-        users.append("USB controller")  # companion controllers share one slot
-    # libvirt adds these controllers itself when a device needs one.
-    serial = any(
-        target.get("type") == "virtio"
-        for target in devices.findall("channel/target")
-        + devices.findall("console/target")
-    )
-    for kind, implied in (
-        ("virtio-serial", serial),
-        ("scsi", "scsi" in buses),
-        ("sata", "sata" in buses),
-    ):
-        users += [f"{kind} controller"] * (controllers.count(kind) or int(implied))
-    bridged = False
-    for nic in devices.findall("interface"):
-        model = nic.find("model")
-        if model is not None and model.get("type") in CONVENTIONAL_PCI_NICS:
-            bridged = True
-        else:
-            users.append("network interface")
-    for tag in ("memballoon", "rng", "video"):
-        for device in devices.findall(tag):
-            model = device.find("model") if tag == "video" else device
-            if model is None or model.get("model", model.get("type")) != "none":
-                users.append(tag)
-    bridged = bridged or any(
-        dog.get("model") == "i6300esb" for dog in devices.findall("watchdog")
-    )
-    if bridged:
-        users.append("PCI bridge (watchdog)")
-    return users
-
-
-def check_pcie_ports(xml: str) -> None:
-    """Refuse a domain that would get more than ``MAX_PCIE_ROOT_PORTS`` root ports."""
-    users = pcie_port_users(xml)
-    declared = xml.count('model="pcie-root-port"')
-    needed = max(len(users), declared)
-    if needed > MAX_PCIE_ROOT_PORTS:
-        raise ToolError(
-            f"the VM needs {needed} PCIe ports but it cannot boot with more than "
-            f"{MAX_PCIE_ROOT_PORTS}; use fewer --add-disk or --interface options. "
-            f"In use: {', '.join(users)}"
-        )
+    run(["virsh", "define", "--file", definition])
+    try:
+        ports = root_ports(run(["virsh", "dumpxml", name], capture=True).stdout)
+        if ports > MAX_PCIE_ROOT_PORTS:
+            raise ToolError(
+                f"the VM needs {ports} PCIe root ports but cannot boot with more than "
+                f"{MAX_PCIE_ROOT_PORTS}; use fewer of --add-disk, --interface, --tcp, "
+                "--graphics, --seed-iso and --cdrom"
+            )
+    except (ToolError, OSError):
+        run(["virsh", "undefine", "--nvram", name])
+        raise
 
 
 def _disk_elements(xml: str) -> list[ElementTree.Element]:
@@ -456,6 +416,16 @@ def build_command(
     disks = ["--disk", f"size={settings['disk_size']}"]
     for size in opts.add_disk:
         disks += ["--disk", f"size={size}"]
+    # Attached as a disk: virt-install's --cdrom prints two domain documents. It goes before
+    # the seed ISO because the firmware boots the first cdrom.
+    if opts.cdrom:
+        installer = Path(opts.cdrom).resolve()
+        if not installer.is_file():
+            raise ToolError(f"installer ISO not found: {opts.cdrom}")
+        disks += [
+            "--disk",
+            f"path={str(installer).replace(',', ',,')},device=cdrom,bus=scsi,readonly=on",
+        ]
     seed_iso = settings.get("seed_iso")
     if seed_iso:
         if not Path(str(seed_iso)).is_file():
@@ -484,7 +454,8 @@ def build_command(
         "--channel",
         "target.name=org.qemu.guest_agent.0",
         "--boot",
-        "hd,menu=on",
+        # The empty disk is tried first, so the installer runs once and then the disk boots.
+        "hd,cdrom,menu=on" if opts.cdrom else "hd,menu=on",
         "--cpu",
         "host-passthrough",
         f"--vcpus={settings['cpu_count']}",
@@ -499,8 +470,6 @@ def build_command(
     ]
     # virt-install adds a TPM for the OS variant unless told otherwise, so --no-tpm must say so.
     command += ["--tpm", "none" if opts.no_tpm else "model=tpm-tis,backend.version=2.0"]
-    if opts.cdrom:
-        command += ["--cdrom", str(opts.cdrom)]
     if opts.tcp:
         command += [
             "--network",
@@ -764,8 +733,12 @@ def cli(argv: Sequence[str] | None) -> int:
     if not opts.no_tpm and "<tpm" in xml:
         xml = add_tpm_override(xml)
     xml = reuse_kept_main_disk(xml, name)
-    check_pcie_ports(xml)
 
+    if opts.print is not None:
+        LOG.warning(
+            "the %d PCIe root port limit is only checked when this tool defines the VM",
+            MAX_PCIE_ROOT_PORTS,
+        )
     if opts.print:
         Path(opts.print).write_text(xml, encoding="utf-8")
         LOG.info(
@@ -781,10 +754,11 @@ def cli(argv: Sequence[str] | None) -> int:
             with tempfile.TemporaryDirectory() as scratch:
                 definition = Path(scratch) / f"{name}.xml"
                 definition.write_text(xml, encoding="utf-8")
-                run(["virsh", "define", "--file", definition])
+                define_domain(name, definition)
         except (ToolError, OSError):
-            # Do not leave images behind for a VM that was never defined.
-            remove_images(created)
+            # Do not leave images behind for a VM that is not defined; keep them if it still is.
+            if not domain_exists(name):
+                remove_images(created)
             raise
         if opts.no_start:
             LOG.info("VM defined; start it with `virsh start %s`", name)

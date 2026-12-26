@@ -146,10 +146,12 @@ the action that needs them. Convert YAML to JSON first with `yq -o=json`. Exampl
 --delete-disks` to also delete its disk images (kept by default, and any disk another domain uses is
   spared), or another `--name`. A kept `<name>.qcow2` is reused when you create the VM again.
   `--no-tpm` leaves the VM without any TPM, so it starts without `swtpm`.
-- `tools libvirt` gives a VM at most 8 PCIe root ports, because the guest does not boot with more. The
-  default VM uses 6 of them, `--cdrom` or `--seed-iso` adds one for the SCSI controller, and every
-  `--add-disk` and `--interface` takes one more. A VM that needs more than 8 is refused. The `--vmnet`,
-  `--local` and `--public` NICs take none.
+- `tools libvirt` gives a VM at most 8 PCIe root ports, because the guest does not boot with more. After
+  defining the VM it counts the ports libvirt assigned and, if there are more than 8, undefines it again.
+  Extra disks and `--interface` NICs each take a port; the `--vmnet`, `--local` and `--public` NICs take
+  none. `--print` does not define anything, so it cannot check the limit.
+- `tools libvirt --cdrom` attaches the installer as a read-only cdrom that stays attached. The VM boots
+  its disk first and falls back to the cdrom while the disk is empty.
 - `tools libvirt --interface SPEC` (repeatable) adds NICs: `udp,PORT,LOCAL` for a point-to-point link (give two
   VMs mirrored ports; only `udp` takes `address=`), `network,NAME`, `bridge,NAME` or `user`, each with
   optional `mac=`, `model=` and `boot=N`. Generated MACs use the `52:54:00` prefix. The management NIC
