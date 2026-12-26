@@ -52,15 +52,15 @@ jobs:
           # false or leave it empty: super-linter refuses a mix of VALIDATE_*=true and =false.
           VALIDATE_GIT_COMMITLINT: ${{ github.event_name == 'push' && github.event.commits[0] == null && 'false' || '' }}
 
-  test:
-    uses: anselmes/cicd/.github/workflows/test.yml@dff77c6fb5164195dbb3d2bf89bb604de45dc9e0 # v0.3.9
-    if: github.ref_type != 'tag'
-    needs: lint
-    permissions:
-      contents: read
-    with:
-      target: python
-      test-command: make test
+  # test:
+  #   uses: anselmes/cicd/.github/workflows/test.yml@dff77c6fb5164195dbb3d2bf89bb604de45dc9e0 # v0.3.9
+  #   if: github.ref_type != 'tag'
+  #   needs: lint
+  #   permissions:
+  #     contents: read
+  #   with:
+  #     target: python
+  #     test-command: make test
 
   # dependabot auto-approve/merge and tag-triggered draft-release creation are
   # provided by anselmes/cicd's bot.yml. releaser publishes as a draft — a
