@@ -1,3 +1,5 @@
+# This workflow is managed by gh actions-lock.
+
 name: Continuous Integration
 
 on:
@@ -31,7 +33,7 @@ jobs:
             objects.githubusercontent.com:443
             pipelines.actions.githubusercontent.com:443
             pypi.org:443
-      - name: Checkout code
+      - name: Checkout Code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
@@ -50,11 +52,17 @@ jobs:
           # false or leave it empty: super-linter refuses a mix of VALIDATE_*=true and =false.
           VALIDATE_GIT_COMMITLINT: ${{ github.event_name == 'push' && github.event.commits[0] == null && 'false' || '' }}
 
+  test:
+    uses: ./.github/workflows/test.yml # zizmor: ignore[self-repository]
+    if: github.ref_type != 'tag'
+    needs: lint
+    permissions:
+      contents: read
+
   # dependabot auto-approve/merge and tag-triggered draft-release creation are
   # provided by anselmes/cicd's bot.yml. releaser publishes as a draft — a
   # published release becomes immutable immediately — and release.yml flips it
-  # to published. This package attaches no assets, so it does so as soon as
-  # the draft exists.
+  # to published once the wheel is attached.
   bot:
     uses: anselmes/cicd/.github/workflows/bot.yml@d543980b235b5c5e40d5b13aaa64b532f4208446 # v0.3.8
     permissions:
@@ -63,12 +71,10 @@ jobs:
       pull-requests: write
       repository-projects: write
 
-  # trivy.yml's SARIF-to-code-scanning upload only ever runs on
-  # `main`+push, and fails there: GitHub Advanced Security (required for
-  # code scanning on private repos) isn't purchasable for a user-owned
-  # account -- confirmed via the REST API (security_and_analysis: null).
-  # The scan itself still runs and succeeds everywhere else, so only skip
-  # the one combination that's guaranteed to fail.
+  # trivy.yml's SARIF-to-code-scanning upload only ever runs on `main`+push, and
+  # fails there on a private, user-owned repository: GitHub Advanced Security
+  # (required for code scanning on private repos) isn't purchasable for a user
+  # account. Skip only that combination.
   trivy:
     uses: anselmes/cicd/.github/workflows/trivy.yml@d543980b235b5c5e40d5b13aaa64b532f4208446 # v0.3.8
     if: >-
