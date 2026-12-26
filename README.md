@@ -33,7 +33,7 @@ for charts, container images, VMs and certificates, plus shell scripts for ONIE 
 ## Prerequisites
 
 The Python tools need [uv](https://docs.astral.sh/uv/) and Python 3.14 or later. Each command also calls
-external programs, which are checked when it starts:
+external programs, and reports a missing one by name:
 
 | Command            | External programs                                  |
 | ------------------ | -------------------------------------------------- |
