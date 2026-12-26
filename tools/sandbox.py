@@ -9,6 +9,7 @@ Actions run in this order when combined: --init, --shell, --exec, --cleanup.
 import argparse
 import json
 import logging
+import re
 import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
@@ -134,7 +135,13 @@ def state(runtime: str, name: str) -> str:
     spec = RUNTIMES[runtime]
     result = run([*spec.prefix, "inspect", name], capture=True, check=False)
     if result.returncode != 0:
-        return "absent"
+        detail = (result.stderr or "").strip()
+        # Only "not found" means absent; anything else could hide a running sandbox.
+        if name in detail and re.search(r"no such|not ?found", detail, re.IGNORECASE):
+            return "absent"
+        raise ToolError(
+            f"cannot inspect {name} with {runtime}: {detail or 'no error message'}"
+        )
     try:
         found = json.loads(result.stdout)
     except json.JSONDecodeError as error:

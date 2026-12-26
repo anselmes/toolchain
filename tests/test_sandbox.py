@@ -172,8 +172,8 @@ class CliTests(unittest.TestCase):
 
 
 class InspectTests(unittest.TestCase):
-    def state(self, runtime: str, stdout: str, code: int = 0) -> str:
-        result = mock.Mock(returncode=code, stdout=stdout)
+    def state(self, runtime: str, stdout: str, code: int = 0, stderr: str = "") -> str:
+        result = mock.Mock(returncode=code, stdout=stdout, stderr=stderr)
         with mock.patch.object(sandbox, "run", return_value=result) as run:
             found = sandbox.state(runtime, "s")
         run.assert_called_once()
@@ -191,8 +191,19 @@ class InspectTests(unittest.TestCase):
             with self.subTest(runtime=runtime, stdout=stdout):
                 self.assertEqual(self.state(runtime, stdout), expected)
 
-    def test_a_failed_inspect_means_no_container(self) -> None:
-        self.assertEqual(self.state("docker", "", code=1), "absent")
+    def test_a_container_that_is_not_found_is_absent(self) -> None:
+        for runtime, stderr in (
+            ("docker", "Error response from daemon: No such container: s"),
+            ("container", "Error: container not found: s"),
+        ):
+            with self.subTest(runtime=runtime):
+                found = self.state(runtime, "", code=1, stderr=stderr)
+                self.assertEqual(found, "absent")
+
+    def test_any_other_inspect_failure_is_an_error(self) -> None:
+        for stderr in ("", "permission denied while trying to connect"):
+            with self.subTest(stderr=stderr), self.assertRaises(ToolError):
+                self.state("docker", "", code=1, stderr=stderr)
 
     def test_unreadable_output_is_an_error(self) -> None:
         with self.assertRaises(ToolError):
