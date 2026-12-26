@@ -28,7 +28,7 @@ jobs:
 
   package:
     uses: anselmes/cicd/.github/workflows/package.yml@c637d332e33d3a566632b90eeaf6872469558e8d # unreleased fix, anselmes/cicd#73
-    # needs: test
+    needs: test
     permissions:
       contents: read
     with:
