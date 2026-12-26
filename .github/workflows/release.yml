@@ -19,7 +19,7 @@ permissions:
 
 jobs:
   test:
-    uses: ./.github/workflows/test.yml
+    uses: ./.github/workflows/test.yml # zizmor: ignore[self-repository]
     permissions:
       contents: read
 
@@ -34,7 +34,7 @@ jobs:
       target: python
 
   attest:
-    uses: ./.github/workflows/attest.yml
+    uses: ./.github/workflows/attest.yml # zizmor: ignore[self-repository]
     needs: package
     permissions:
       attestations: write
@@ -47,8 +47,10 @@ jobs:
       - package
       - attest
     # attest is skipped on a user-owned private repository, which must not stop the release.
+    # Any other outcome, including cancelled, must: a published release is immutable.
     if: >-
-      !cancelled() && needs.package.result == 'success' && needs.attest.result != 'failure'
+      !cancelled() && needs.package.result == 'success' &&
+      (needs.attest.result == 'success' || needs.attest.result == 'skipped')
     permissions:
       contents: write
     steps:
