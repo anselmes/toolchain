@@ -19,12 +19,15 @@ permissions:
 
 jobs:
   test:
-    uses: ./.github/workflows/test.yml # zizmor: ignore[self-repository]
+    uses: anselmes/cicd/.github/workflows/test.yml@dff77c6fb5164195dbb3d2bf89bb604de45dc9e0 # v0.3.9
     permissions:
       contents: read
+    with:
+      target: python
+      test-command: make test
 
   package:
-    uses: anselmes/cicd/.github/workflows/package.yml@d543980b235b5c5e40d5b13aaa64b532f4208446 # v0.3.8
+    uses: anselmes/cicd/.github/workflows/package.yml@dff77c6fb5164195dbb3d2bf89bb604de45dc9e0 # v0.3.9
     needs: test
     permissions:
       contents: read
@@ -34,12 +37,14 @@ jobs:
       target: python
 
   attest:
-    uses: ./.github/workflows/attest.yml # zizmor: ignore[self-repository]
+    uses: anselmes/cicd/.github/workflows/attest.yml@dff77c6fb5164195dbb3d2bf89bb604de45dc9e0 # v0.3.9
     needs: package
     permissions:
       attestations: write
       contents: read
       id-token: write
+    with:
+      artifact-pattern: pkg-*
 
   release:
     runs-on: ubuntu-latest

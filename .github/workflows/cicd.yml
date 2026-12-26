@@ -53,18 +53,21 @@ jobs:
           VALIDATE_GIT_COMMITLINT: ${{ github.event_name == 'push' && github.event.commits[0] == null && 'false' || '' }}
 
   test:
-    uses: ./.github/workflows/test.yml # zizmor: ignore[self-repository]
+    uses: anselmes/cicd/.github/workflows/test.yml@dff77c6fb5164195dbb3d2bf89bb604de45dc9e0 # v0.3.9
     if: github.ref_type != 'tag'
     needs: lint
     permissions:
       contents: read
+    with:
+      target: python
+      test-command: make test
 
   # dependabot auto-approve/merge and tag-triggered draft-release creation are
   # provided by anselmes/cicd's bot.yml. releaser publishes as a draft — a
   # published release becomes immutable immediately — and release.yml flips it
   # to published once the wheel is attached.
   bot:
-    uses: anselmes/cicd/.github/workflows/bot.yml@d543980b235b5c5e40d5b13aaa64b532f4208446 # v0.3.8
+    uses: anselmes/cicd/.github/workflows/bot.yml@dff77c6fb5164195dbb3d2bf89bb604de45dc9e0 # v0.3.9
     permissions:
       contents: write
       issues: write
@@ -76,7 +79,7 @@ jobs:
   # (required for code scanning on private repos) isn't purchasable for a user
   # account. Skip only that combination.
   trivy:
-    uses: anselmes/cicd/.github/workflows/trivy.yml@d543980b235b5c5e40d5b13aaa64b532f4208446 # v0.3.8
+    uses: anselmes/cicd/.github/workflows/trivy.yml@dff77c6fb5164195dbb3d2bf89bb604de45dc9e0 # v0.3.9
     if: >-
       !(github.ref == 'refs/heads/main' && github.event_name == 'push' &&
         github.event.repository.private && github.event.repository.owner.type == 'User')
@@ -93,7 +96,7 @@ jobs:
   # Since it can never succeed as configured, only run it on public repos
   # rather than leave a permanently-red required check.
   scorecard:
-    uses: anselmes/cicd/.github/workflows/scorecard.yml@d543980b235b5c5e40d5b13aaa64b532f4208446 # v0.3.8
+    uses: anselmes/cicd/.github/workflows/scorecard.yml@dff77c6fb5164195dbb3d2bf89bb604de45dc9e0 # v0.3.9
     if: ${{ !github.event.repository.private }}
     permissions:
       contents: read
