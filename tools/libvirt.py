@@ -40,6 +40,9 @@ DEFAULT_TCP_ADDRESS = "127.0.0.1"
 MAC_PREFIX = "52:54:00"  # the QEMU/libvirt prefix; locally administered, unicast
 # The guest firmware does not list block devices, from disk or CD, with more root ports than this.
 MAX_PCIE_ROOT_PORTS = 8
+# The watchdog is a conventional PCI device: for it libvirt adds a PCIe-to-PCI bridge, and one more
+# root port for that bridge even when others are free. So virt-install is asked for one fewer.
+REQUESTED_PCIE_ROOT_PORTS = MAX_PCIE_ROOT_PORTS - 1
 VMNET_MODES = ("shared", "host", "bridged", "none")
 VMNET_BACKENDS = {
     "shared": "vmnet-shared",
@@ -507,7 +510,7 @@ def build_command(
         *disks,
         # virt-install adds 14 root ports on its own, which leaves the guest unbootable.
         "--controller",
-        f"num_pcie_root_ports={MAX_PCIE_ROOT_PORTS}",
+        f"num_pcie_root_ports={REQUESTED_PCIE_ROOT_PORTS}",
         f"--graphics={settings['graphics']}",
         "--network",
         "none",
