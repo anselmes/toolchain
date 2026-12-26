@@ -152,11 +152,15 @@ the action that needs them. Convert YAML to JSON first with `yq -o=json`. Exampl
   `bridged` also needs `--bridge-if` naming the host interface. `--local` and `--public` add extra vmnet
   NICs and cannot combine with `--vmnet none`. A config file can list the same specs under `interfaces`.
   `tools qemu --net bridge` likewise needs `--bridge-if`, and an unknown `--net` type is an error.
-- `tools sandbox` mounts the current directory unless you pass `--workspace`. It uses Docker unless you
-  pass `--runtime container` (or set `TOOLCHAIN_SANDBOX_RUNTIME`) for Apple's
-  [`container`](https://github.com/apple/container), after `container system start`. Apple `container` runs
-  each container in its own VM, so the sandbox gets all capabilities but no host `/dev` or cgroup tree, and
-  has its default limits of 4 CPUs and 1 GB of memory.
+- `tools sandbox` uses Docker unless you pass `--runtime container` (or set `TOOLCHAIN_SANDBOX_RUNTIME`) for
+  Apple's [`container`](https://github.com/apple/container), after `container system start`.
+  - With Docker, it mounts the current directory, or `--workspace`, into a privileged container.
+  - With Apple `container`, it creates a [container machine](https://github.com/apple/container/blob/main/docs/container-machine.md),
+    which boots the image's `/sbin/init` and keeps its disk until `--cleanup`. The workspace must be under your
+    home directory, `--container-workspace` does not apply, and shells run as your own user unless you pass
+    `--user`.
+  - A container machine is far less isolated than a container: it mounts your whole home directory read-write,
+    forwards your SSH agent and gives your user passwordless `sudo`. Use only images you trust.
 
 ```bash
 tools chart --registry oci://ghcr.io/example/charts --group service --upload
