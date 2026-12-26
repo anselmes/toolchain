@@ -133,7 +133,7 @@ the action that needs them. Convert YAML to JSON first with `yq -o=json`. Exampl
 - `tools chart` and `tools container` sign what they push with `cosign`, by digest; pass `--no-sign` to skip.
 - `tools qemu` boots the U-Boot build if present. Otherwise, on arm64 only, it looks for UEFI firmware
   under the QEMU install, `/usr/share/qemu` and `/usr/share/AAVMF`; other architectures use QEMU's
-  built-in firmware. arm64 has none built in, so when no firmware is found it warns that the VM will not
+  built-in firmware. arm64 has no built-in firmware, so when no firmware is found it warns that the VM will not
   boot: pass `--bios` or install QEMU's edk2 firmware. `--bios none` forces the built-in firmware.
   `--nographic` opens no window and puts the guest console on your
   terminal (quit with Ctrl-A X).
