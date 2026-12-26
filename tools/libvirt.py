@@ -241,6 +241,36 @@ def interface_xml(iface: Interface) -> str:
     return "\n".join(lines) + "\n"
 
 
+def use_device_boot_order(xml: str, interfaces: Sequence[Interface]) -> str:
+    """Give disks their own boot order when a NIC has one.
+
+    libvirt rejects ``<os><boot>`` next to per-device ``<boot order>``, so the former are
+    replaced; each takes the lowest number the NICs leave free.
+    """
+    taken = {iface.boot for iface in interfaces if iface.boot is not None}
+    if not taken:
+        return xml
+    entry = r"""<boot dev=['"](\w+)['"]\s*/>"""
+    devices = re.findall(entry, xml)
+    xml = re.sub(rf"[ \t]*{entry}\n?", "", xml)
+    order = 0
+    for dev in devices:
+        kind = {"hd": "disk", "cdrom": "cdrom"}.get(dev)
+        if kind is None:
+            continue
+        order += 1
+        while order in taken:
+            order += 1
+        xml = re.sub(
+            rf"""(<disk\b[^>]*\bdevice=['"]{kind}['"].*?)(</disk>)""",
+            rf'\1<boot order="{order}"/>\2',
+            xml,
+            count=1,
+            flags=re.DOTALL,
+        )
+    return xml
+
+
 def add_interfaces(xml: str, interfaces: Sequence[Interface]) -> str:
     """Insert the interfaces, in order, at the end of ``<devices>``."""
     if not interfaces:
@@ -303,8 +333,14 @@ def define_domain(name: str, definition: Path) -> None:
                 f"{MAX_PCIE_ROOT_PORTS}; use fewer of --add-disk, --interface, --tcp, "
                 "--graphics, --seed-iso and --cdrom"
             )
-    except (ToolError, OSError):
-        run(["virsh", "undefine", "--nvram", name])
+    except (ToolError, OSError) as error:
+        try:
+            run(["virsh", "undefine", "--nvram", name])
+        except ToolError as rollback:
+            raise ToolError(
+                f"{error}; it is still defined ({rollback}): "
+                f"remove it with `--destroy --name {name}`"
+            ) from error
         raise
 
 
@@ -407,6 +443,13 @@ def reuse_kept_main_disk(xml: str, name: str) -> str:
     return xml.replace(old, new, 1)
 
 
+def cdrom_disk(path: object) -> str:
+    """The ``--disk`` value that attaches ``path`` as a read-only cdrom."""
+    # virt-install splits the value like a shell word list with commas for spaces.
+    quoted = str(path).replace("\\", "\\\\").replace('"', '\\"')
+    return f'path="{quoted}",device=cdrom,bus=scsi,readonly=on'
+
+
 def build_command(
     opts: argparse.Namespace, settings: dict[str, object], macs: dict[str, str]
 ) -> list[str]:
@@ -422,10 +465,7 @@ def build_command(
         installer = Path(opts.cdrom).resolve()
         if not installer.is_file():
             raise ToolError(f"installer ISO not found: {opts.cdrom}")
-        disks += [
-            "--disk",
-            f"path={str(installer).replace(',', ',,')},device=cdrom,bus=scsi,readonly=on",
-        ]
+        disks += ["--disk", cdrom_disk(installer)]
     seed_iso = settings.get("seed_iso")
     if seed_iso:
         if not Path(str(seed_iso)).is_file():
@@ -434,10 +474,7 @@ def build_command(
                 "(pass a prebuilt NoCloud ISO with volume label cidata)"
             )
         # Kept attached on every boot (read-only) so cloud-init always sees the same seed.
-        disks += [
-            "--disk",
-            f"path={str(seed_iso).replace(',', ',,')},device=cdrom,bus=scsi,readonly=on",
-        ]
+        disks += ["--disk", cdrom_disk(seed_iso)]
     command = [
         "virt-install",
         f"--virt-type={settings['virt_type']}",
@@ -729,7 +766,7 @@ def cli(argv: Sequence[str] | None) -> int:
     )
 
     xml = run(command, capture=True).stdout
-    xml = add_interfaces(xml, interfaces)
+    xml = use_device_boot_order(add_interfaces(xml, interfaces), interfaces)
     if not opts.no_tpm and "<tpm" in xml:
         xml = add_tpm_override(xml)
     xml = reuse_kept_main_disk(xml, name)
@@ -757,8 +794,12 @@ def cli(argv: Sequence[str] | None) -> int:
                 define_domain(name, definition)
         except (ToolError, OSError):
             # Do not leave images behind for a VM that is not defined; keep them if it still is.
-            if not domain_exists(name):
-                remove_images(created)
+            try:
+                if not domain_exists(name):
+                    remove_images(created)
+            except ToolError as query:
+                # The original error matters more; say what was left behind.
+                LOG.warning("%s; keeping %s", query, ", ".join(map(str, created)))
             raise
         if opts.no_start:
             LOG.info("VM defined; start it with `virsh start %s`", name)

@@ -7,6 +7,7 @@ import io
 import json
 import logging
 import random
+import shlex
 import tempfile
 import unittest
 from collections.abc import Callable
@@ -71,6 +72,20 @@ class PciePortTests(unittest.TestCase):
                 calls.append(["error", str(error)])
         return calls
 
+    def test_a_failed_rollback_keeps_the_reason(self) -> None:
+        def fake_run(command: list, **_: object) -> mock.Mock:
+            if command[1] == "undefine":
+                raise ToolError("undefine failed")
+            return mock.Mock(returncode=0, stdout=ports_xml(9))
+
+        with (
+            mock.patch.object(libvirt, "run", fake_run),
+            self.assertRaises(ToolError) as caught,
+        ):
+            libvirt.define_domain("vm0", Path("vm0.xml"))
+        for part in ("9 PCIe root ports", "undefine failed", "still defined"):
+            self.assertIn(part, str(caught.exception))
+
     def test_virt_install_is_told_to_add_only_eight_root_ports(self) -> None:
         cmd = libvirt.build_command(options(), SETTINGS, MACS)
         self.assertEqual(cmd[cmd.index("--controller") + 1], "num_pcie_root_ports=8")
@@ -124,7 +139,7 @@ class BuildCommandTests(unittest.TestCase):
             cmd = libvirt.build_command(options(add_disk=[128]), settings, MACS)
         disks = [cmd[i + 1] for i, part in enumerate(cmd) if part == "--disk"]
         self.assertEqual(disks[:2], ["size=64", "size=128"])
-        self.assertEqual(disks[2], f"path={iso},device=cdrom,bus=scsi,readonly=on")
+        self.assertEqual(disks[2], f'path="{iso}",device=cdrom,bus=scsi,readonly=on')
 
     def test_a_comma_in_the_seed_iso_path_is_escaped(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -133,7 +148,36 @@ class BuildCommandTests(unittest.TestCase):
             settings = {**SETTINGS, "seed_iso": str(iso)}
             cmd = libvirt.build_command(options(), settings, MACS)
         disk = next(part for part in cmd if "device=cdrom" in part)
-        self.assertIn("cloud,,init.iso,device=cdrom", disk)
+        self.assertIn('cloud,init.iso",device=cdrom', disk)
+
+    def test_cdrom_paths_survive_virt_installs_splitting(self) -> None:
+        for path in (
+            "/i/a,b.iso",
+            "/i/Bob's.iso",
+            '/i/q"uote.iso',
+            "/i/back\\slash.iso",
+        ):
+            with self.subTest(path=path):
+                splitter = shlex.shlex(libvirt.cdrom_disk(path), posix=True)
+                splitter.commenters = ""
+                splitter.whitespace = ","
+                splitter.whitespace_split = True
+                self.assertEqual(next(iter(splitter)), f"path={path}")
+
+    def test_a_network_boot_nic_moves_disk_boot_order_onto_the_devices(self) -> None:
+        xml = (
+            '<os>\n  <boot dev="hd"/>\n  <boot dev="cdrom"/>\n</os>\n'
+            '<disk type="file" device="disk">\n</disk>\n'
+            '<disk type="file" device="cdrom">\n</disk>\n'
+        )
+        nic = libvirt.parse_interface("user,boot=2")
+        result = libvirt.use_device_boot_order(xml, [nic])
+        self.assertNotIn("<boot dev", result)
+        disk, cdrom = result.split('device="cdrom"')
+        self.assertIn('<boot order="1"/>', disk)
+        self.assertIn('<boot order="3"/>', cdrom)
+        plain = libvirt.parse_interface("user")
+        self.assertEqual(libvirt.use_device_boot_order(xml, [plain]), xml)
 
     def test_missing_seed_iso_fails_before_anything_runs(self) -> None:
         with self.assertRaises(ToolError):
