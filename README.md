@@ -116,7 +116,7 @@ checkout, without installing, prefix them with `uv run`. `tools --help` lists th
 | `chatgpt-export-parser` | Convert a ChatGPT export into categorized Markdown                  |
 | `git resign-stack`      | Re-sign every commit of a stacked-branch set and push it            |
 
-For `git resign-stack` usage, run `git resign-stack -h` (`--help` makes git look for a man page).
+For `git resign-stack` usage, run `git resign-stack -h` (`--help` makes Git look for a man page).
 
 ### Configuration
 
@@ -131,11 +131,11 @@ the action that needs them. Convert YAML to JSON first with `yq -o=json`. Exampl
 - `tools container` builds locally with no repository; `--repository` is needed only with `--upload`, and the
   source label defaults to the `origin` remote.
 - `tools chart` and `tools container` sign what they push with `cosign`, by digest; pass `--no-sign` to skip.
-- `tools qemu` boots the U-Boot build if present, otherwise the UEFI firmware bundled with QEMU (and
-  `/usr/share/AAVMF` for arm64). When none exists it uses QEMU's built-in firmware, except on
-  arm64, which has none: it warns that the VM will not boot, so pass `--bios` or install QEMU's
-  edk2 firmware. `--bios none` forces the built-in firmware. Firmware is looked up under the QEMU
-  install and `/usr/share/qemu`. `--nographic` opens no window and puts the guest console on your
+- `tools qemu` boots the U-Boot build if present. Otherwise, on arm64 only, it looks for UEFI firmware
+  under the QEMU install, `/usr/share/qemu` and `/usr/share/AAVMF`; other architectures use QEMU's
+  built-in firmware. arm64 has none built in, so when no firmware is found it warns that the VM will not
+  boot: pass `--bios` or install QEMU's edk2 firmware. `--bios none` forces the built-in firmware.
+  `--nographic` opens no window and puts the guest console on your
   terminal (quit with Ctrl-A X).
 - `tools libvirt` attaches a prebuilt cloud-init (NoCloud, volume label `cidata`) ISO with `--seed-iso`, as a
   persistent read-only SCSI cdrom. It does not build the ISO, and there is no default path.
