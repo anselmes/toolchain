@@ -306,6 +306,7 @@ class InterfaceTests(unittest.TestCase):
             "udp,1,2,color=red": "unknown interface key",
             "udp,1,2,boot=abc": "invalid number",
             "udp,1,2,boot=0": "boot order",
+            "udp,1,2,boot=1": "boot order",
             "udp,1,2,mac=zz": "invalid MAC",
             "udp,1,2,address=nope": "invalid udp address",
             "udp,1,2,boot=1,boot=2": "duplicate key",

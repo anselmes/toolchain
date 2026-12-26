@@ -154,8 +154,8 @@ the action that needs them. Convert YAML to JSON first with `yq -o=json`. Exampl
   its disk first and falls back to the cdrom while the disk is empty.
 - `tools libvirt --interface SPEC` (repeatable) adds NICs: `udp,PORT,LOCAL` for a point-to-point link (give two
   VMs mirrored ports; only `udp` takes `address=`), `network,NAME`, `bridge,NAME` or `user`, each with
-  optional `mac=`, `model=` and `boot=N` (disks and the installer then take the lowest boot numbers the NICs
-  leave free). Generated MACs use the `52:54:00` prefix. The management NIC
+  optional `mac=`, `model=` and `boot=N`, where N is 2 or more. The disk is always first, so an installed VM
+  is not reinstalled; while it is empty the VM falls through to the NICs and the installer. Generated MACs use the `52:54:00` prefix. The management NIC
   comes from `--vmnet`: `shared` (the default on macOS), `host` or `bridged` need root, while `none` uses
   QEMU user-mode networking and runs without `sudo` (the default elsewhere; vmnet exists only on macOS).
   `bridged` also needs `--bridge-if` naming the host interface. `--local` and `--public` add extra vmnet

@@ -155,8 +155,12 @@ class Interface:
             raise ToolError(f"invalid MAC address {self.mac!r}")
         if not _NAME.fullmatch(self.model):
             raise ToolError(f"invalid interface model {self.model!r}")
-        if self.boot is not None and self.boot < 1:
-            raise ToolError(f"boot order must be 1 or more, got {self.boot}")
+        # 1 is the disk's: booting anything ahead of it could reinstall the VM.
+        if self.boot is not None and self.boot < 2:
+            raise ToolError(
+                f"boot order must be 2 or more, got {self.boot}: the disk always boots "
+                "first, and the VM falls through to this NIC while it is empty"
+            )
         if self.kind == "udp":
             for port in (self.port, self.local_port):
                 if not 1 <= port <= 65535:
@@ -245,7 +249,7 @@ def use_device_boot_order(xml: str, interfaces: Sequence[Interface]) -> str:
     """Give disks their own boot order when a NIC has one.
 
     libvirt rejects ``<os><boot>`` next to per-device ``<boot order>``, so the former are
-    replaced; each takes the lowest number the NICs leave free.
+    replaced; each takes the lowest number the NICs leave free, so the disk is always 1.
     """
     taken = {iface.boot for iface in interfaces if iface.boot is not None}
     if not taken:
@@ -569,7 +573,7 @@ def parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
         default=[],
         metavar="SPEC",
         help="add a NIC (repeatable): udp,PORT,LOCAL | network,NAME | bridge,NAME | user, "
-        "then optional mac=, model=, boot=N (and address= for udp)",
+        "then optional mac=, model=, boot=N from 2 (and address= for udp)",
     )
     parser.add_argument(
         "--bridge-if",
