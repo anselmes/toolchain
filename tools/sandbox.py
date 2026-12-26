@@ -219,6 +219,16 @@ def workspace_path(value: object) -> Path:
     return workspace
 
 
+def machine_workspace(value: object) -> Path:
+    """Resolve a workspace that a container machine can see."""
+    workspace = workspace_path(value)
+    if not workspace.is_relative_to(Path.home().resolve()):
+        raise ToolError(
+            f"a container machine only sees the home directory, not {workspace}"
+        )
+    return workspace
+
+
 def init_docker(s: Settings, opts: argparse.Namespace, name: str, current: str) -> None:
     """Replace any leftover container with a new one."""
     if current == "stopped":
@@ -247,18 +257,13 @@ def init_machine(
     s: Settings, opts: argparse.Namespace, name: str, current: str
 ) -> None:
     """Create the machine, or boot it: a stopped one keeps its disk."""
-    if opts.container_workspace:
-        raise ToolError("--container-workspace does not apply to --runtime container")
+    # From the flag, the environment or the config file alike.
+    if s.get("container_workspace", opts.container_workspace, default=None):
+        raise ToolError("container_workspace does not apply to --runtime container")
     if current == "stopped":
         run(machine_run_command(name, ["true"]))
         return
-    workspace = workspace_path(
-        s.get("workspace", opts.workspace, default=str(Path.cwd()))
-    )
-    if not workspace.is_relative_to(Path.home().resolve()):
-        raise ToolError(
-            f"a container machine only sees the home directory, not {workspace}"
-        )
+    machine_workspace(s.get("workspace", opts.workspace, default=str(Path.cwd())))
     image = s.get("image", opts.image, default=DEFAULT_IMAGE)
     LOG.info("Creating sandbox machine from %s", image)
     run(machine_create_command(name, image))
@@ -343,7 +348,7 @@ def cli(argv: Sequence[str] | None) -> int:
         user = s.get("user", opts.user, default=None if machine else DEFAULT_USER)
         workdir = s.get("workspace", opts.workspace, default=None) if machine else None
         if workdir is not None:
-            workdir = workspace_path(workdir)
+            workdir = machine_workspace(workdir)
 
         def inside(command: list[str], *, interactive: bool = False) -> list[str]:
             if machine:

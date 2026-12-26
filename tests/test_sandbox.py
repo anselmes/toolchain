@@ -24,7 +24,9 @@ class RunCommandTests(unittest.TestCase):
         self.assertEqual(cmd[-2:], ["img", "/init"])
 
 
-class CliTests(unittest.TestCase):
+class CliTestCase(unittest.TestCase):
+    """Runs the CLI against faked runtime calls."""
+
     def setUp(self) -> None:
         logging.disable(logging.CRITICAL)
         self.addCleanup(logging.disable, logging.NOTSET)
@@ -63,6 +65,8 @@ class CliTests(unittest.TestCase):
     def verbs(self, calls: list[list[str]]) -> list[str]:
         return [" ".join(call[:3]) for call in calls]
 
+
+class CliTests(CliTestCase):
     def test_no_action_prints_help(self) -> None:
         stdout = io.StringIO()
         with contextlib.redirect_stdout(stdout):
@@ -137,6 +141,31 @@ class CliTests(unittest.TestCase):
             self.run_cli(["--cleanup"], docker_ok=False)
         self.assertIn("permission denied", str(caught.exception))
 
+    def test_the_runtime_comes_from_the_environment(self) -> None:
+        with mock.patch.dict("os.environ", {"TOOLCHAIN_SANDBOX_RUNTIME": "container"}):
+            calls = self.run_cli(["--exec", "true"], states=("running",))
+        self.assertEqual(calls[-1][:3], ["container", "machine", "run"])
+
+    def test_an_unknown_runtime_is_rejected(self) -> None:
+        with mock.patch.dict("os.environ", {"TOOLCHAIN_SANDBOX_RUNTIME": "podman"}):
+            with self.assertRaises(ToolError):
+                self.run_cli(["--cleanup"])
+
+    def test_a_stopped_apple_service_says_how_to_start_it(self) -> None:
+        with self.assertRaises(ToolError) as caught:
+            with (
+                mock.patch.object(sandbox, "require_commands"),
+                mock.patch.object(
+                    sandbox,
+                    "run",
+                    return_value=mock.Mock(returncode=1, stderr="", stdout=""),
+                ),
+            ):
+                sandbox.cli(["--runtime", "container", "--cleanup"])
+        self.assertIn("container system start", str(caught.exception))
+
+
+class MachineCliTests(CliTestCase):
     def machine_init(self, *states: str) -> list[list[str]]:
         with tempfile.TemporaryDirectory() as tmp:
             home = Path(tmp).resolve()
@@ -177,6 +206,26 @@ class CliTests(unittest.TestCase):
                 states=("absent",),
             )
 
+    def test_a_mount_point_from_the_environment_is_rejected_too(self) -> None:
+        with (
+            mock.patch.dict(
+                "os.environ", {"TOOLCHAIN_SANDBOX_CONTAINER_WORKSPACE": "/w"}
+            ),
+            self.assertRaises(ToolError),
+        ):
+            self.run_cli(["--runtime", "container", "--init"], states=("absent",))
+
+    def test_a_running_machine_rejects_a_workspace_outside_home(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            with (
+                mock.patch.object(sandbox.Path, "home", return_value=Path("/nobody")),
+                self.assertRaises(ToolError),
+            ):
+                self.run_cli(
+                    ["--runtime", "container", "--exec", "true", "--workspace", tmp],
+                    states=("running",),
+                )
+
     def test_machine_exec_is_quoted_for_the_guest_shell(self) -> None:
         calls = self.run_cli(
             ["--runtime", "container", "--exec", "echo 'a  b'; id"],
@@ -193,29 +242,6 @@ class CliTests(unittest.TestCase):
             ["--runtime", "container", "--cleanup"], states=("running",)
         )
         self.assertEqual(calls[-1], ["container", "machine", "rm", "sandbox"])
-
-    def test_the_runtime_comes_from_the_environment(self) -> None:
-        with mock.patch.dict("os.environ", {"TOOLCHAIN_SANDBOX_RUNTIME": "container"}):
-            calls = self.run_cli(["--exec", "true"], states=("running",))
-        self.assertEqual(calls[-1][:3], ["container", "machine", "run"])
-
-    def test_an_unknown_runtime_is_rejected(self) -> None:
-        with mock.patch.dict("os.environ", {"TOOLCHAIN_SANDBOX_RUNTIME": "podman"}):
-            with self.assertRaises(ToolError):
-                self.run_cli(["--cleanup"])
-
-    def test_a_stopped_apple_service_says_how_to_start_it(self) -> None:
-        with self.assertRaises(ToolError) as caught:
-            with (
-                mock.patch.object(sandbox, "require_commands"),
-                mock.patch.object(
-                    sandbox,
-                    "run",
-                    return_value=mock.Mock(returncode=1, stderr="", stdout=""),
-                ),
-            ):
-                sandbox.cli(["--runtime", "container", "--cleanup"])
-        self.assertIn("container system start", str(caught.exception))
 
 
 class InspectTests(unittest.TestCase):
