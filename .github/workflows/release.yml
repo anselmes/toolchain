@@ -27,7 +27,7 @@ jobs:
   #     test-command: make test
 
   package:
-    uses: anselmes/cicd/.github/workflows/package.yml@dff77c6fb5164195dbb3d2bf89bb604de45dc9e0 # v0.3.9
+    uses: anselmes/cicd/.github/workflows/package.yml@c637d332e33d3a566632b90eeaf6872469558e8d # anselmes/cicd#73
     # needs: test
     permissions:
       contents: read
@@ -37,7 +37,7 @@ jobs:
       target: python
 
   attest:
-    uses: anselmes/cicd/.github/workflows/attest.yml@dff77c6fb5164195dbb3d2bf89bb604de45dc9e0 # v0.3.9
+    uses: anselmes/cicd/.github/workflows/attest.yml@c637d332e33d3a566632b90eeaf6872469558e8d # anselmes/cicd#73
     needs: package
     permissions:
       attestations: write
