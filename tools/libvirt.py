@@ -282,6 +282,9 @@ def add_interfaces(xml: str, interfaces: Sequence[Interface]) -> str:
     macs = [iface.mac.lower() for iface in interfaces]
     if len(set(macs)) != len(macs):
         raise ToolError("two --interface entries share a MAC address")
+    orders = [iface.boot for iface in interfaces if iface.boot is not None]
+    if len(set(orders)) != len(orders):
+        raise ToolError("two --interface entries share a boot order")
     if "</devices>" not in xml:
         raise ToolError("the domain XML has no <devices> section to add interfaces to")
     block = "".join(interface_xml(iface) for iface in interfaces)

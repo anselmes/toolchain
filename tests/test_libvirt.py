@@ -164,6 +164,11 @@ class BuildCommandTests(unittest.TestCase):
                 splitter.whitespace_split = True
                 self.assertEqual(next(iter(splitter)), f"path={path}")
 
+    def test_two_interfaces_cannot_share_a_boot_order(self) -> None:
+        nics = [libvirt.parse_interface("user,boot=2") for _ in range(2)]
+        with self.assertRaisesRegex(ToolError, "boot order"):
+            libvirt.add_interfaces("<devices></devices>", nics)
+
     def test_a_network_boot_nic_moves_disk_boot_order_onto_the_devices(self) -> None:
         xml = (
             '<os>\n  <boot dev="hd"/>\n  <boot dev="cdrom"/>\n</os>\n'
