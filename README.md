@@ -58,10 +58,9 @@ and verify its build provenance:
 
 ```bash
 gh release download <tag> --repo anselmes/toolchain --pattern '*.whl' --dir dist
-gh attestation verify dist/toolchain-*.whl --repo anselmes/toolchain
+gh attestation verify dist/toolchain-*.whl --repo anselmes/toolchain \
+  --signer-workflow anselmes/toolchain/.github/workflows/attest.yml
 ```
-
-A separate workflow creates the attestation after the release, so it can take a few minutes to appear.
 
 Or build it from a checkout:
 
