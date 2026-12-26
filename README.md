@@ -146,9 +146,16 @@ the action that needs them. Convert YAML to JSON first with `yq -o=json`. Exampl
 --delete-disks` to also delete its disk images (kept by default, and any disk another domain uses is
   spared), or another `--name`. A kept `<name>.qcow2` is reused when you create the VM again.
   `--no-tpm` leaves the VM without any TPM, so it starts without `swtpm`.
+- `tools libvirt` gives a VM at most 8 PCIe root ports, because the guest does not boot with more. After
+  defining the VM it counts the ports libvirt assigned and, if there are more than 8, undefines it again.
+  Extra disks, `--interface` and `--tcp` NICs each take a port; the `--vmnet`, `--local` and `--public` NICs take
+  none. `--print` does not define anything, so it cannot check the limit.
+- `tools libvirt --cdrom` attaches the installer as a read-only cdrom that stays attached. The VM boots
+  its disk first and falls back to the cdrom while the disk is empty.
 - `tools libvirt --interface SPEC` (repeatable) adds NICs: `udp,PORT,LOCAL` for a point-to-point link (give two
   VMs mirrored ports; only `udp` takes `address=`), `network,NAME`, `bridge,NAME` or `user`, each with
-  optional `mac=`, `model=` and `boot=N`. Generated MACs use the `52:54:00` prefix. The management NIC
+  optional `mac=`, `model=` and `boot=N`, where N is 2 or more and different for each NIC. The disk is always first, so an installed VM
+  is not reinstalled; while it is empty the VM falls through to the NICs and the installer. Generated MACs use the `52:54:00` prefix. The management NIC
   comes from `--vmnet`: `shared` (the default on macOS), `host` or `bridged` need root, while `none` uses
   QEMU user-mode networking and runs without `sudo` (the default elsewhere; vmnet exists only on macOS).
   `bridged` also needs `--bridge-if` naming the host interface. `--local` and `--public` add extra vmnet

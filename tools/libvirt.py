@@ -38,6 +38,8 @@ DEFAULT_GRAPHICS = "none"
 DEFAULT_OS_VARIANT = "ubuntu24.04"
 DEFAULT_TCP_ADDRESS = "127.0.0.1"
 MAC_PREFIX = "52:54:00"  # the QEMU/libvirt prefix; locally administered, unicast
+# The guest firmware does not list block devices, from disk or CD, with more root ports than this.
+MAX_PCIE_ROOT_PORTS = 8
 VMNET_MODES = ("shared", "host", "bridged", "none")
 VMNET_BACKENDS = {
     "shared": "vmnet-shared",
@@ -153,8 +155,12 @@ class Interface:
             raise ToolError(f"invalid MAC address {self.mac!r}")
         if not _NAME.fullmatch(self.model):
             raise ToolError(f"invalid interface model {self.model!r}")
-        if self.boot is not None and self.boot < 1:
-            raise ToolError(f"boot order must be 1 or more, got {self.boot}")
+        # 1 is the disk's: booting anything ahead of it could reinstall the VM.
+        if self.boot is not None and self.boot < 2:
+            raise ToolError(
+                f"boot order must be 2 or more, got {self.boot}: the disk always boots "
+                "first, and the VM falls through to this NIC while it is empty"
+            )
         if self.kind == "udp":
             for port in (self.port, self.local_port):
                 if not 1 <= port <= 65535:
@@ -239,6 +245,36 @@ def interface_xml(iface: Interface) -> str:
     return "\n".join(lines) + "\n"
 
 
+def use_device_boot_order(xml: str, interfaces: Sequence[Interface]) -> str:
+    """Give disks their own boot order when a NIC has one.
+
+    libvirt rejects ``<os><boot>`` next to per-device ``<boot order>``, so the former are
+    replaced; each takes the lowest number the NICs leave free, so the disk is always 1.
+    """
+    taken = {iface.boot for iface in interfaces if iface.boot is not None}
+    if not taken:
+        return xml
+    entry = r"""<boot dev=['"](\w+)['"]\s*/>"""
+    devices = re.findall(entry, xml)
+    xml = re.sub(rf"[ \t]*{entry}\n?", "", xml)
+    order = 0
+    for dev in devices:
+        kind = {"hd": "disk", "cdrom": "cdrom"}.get(dev)
+        if kind is None:
+            continue
+        order += 1
+        while order in taken:
+            order += 1
+        xml = re.sub(
+            rf"""(<disk\b[^>]*\bdevice=['"]{kind}['"].*?)(</disk>)""",
+            rf'\1<boot order="{order}"/>\2',
+            xml,
+            count=1,
+            flags=re.DOTALL,
+        )
+    return xml
+
+
 def add_interfaces(xml: str, interfaces: Sequence[Interface]) -> str:
     """Insert the interfaces, in order, at the end of ``<devices>``."""
     if not interfaces:
@@ -246,6 +282,9 @@ def add_interfaces(xml: str, interfaces: Sequence[Interface]) -> str:
     macs = [iface.mac.lower() for iface in interfaces]
     if len(set(macs)) != len(macs):
         raise ToolError("two --interface entries share a MAC address")
+    orders = [iface.boot for iface in interfaces if iface.boot is not None]
+    if len(set(orders)) != len(orders):
+        raise ToolError("two --interface entries share a boot order")
     if "</devices>" not in xml:
         raise ToolError("the domain XML has no <devices> section to add interfaces to")
     block = "".join(interface_xml(iface) for iface in interfaces)
@@ -275,6 +314,41 @@ def add_tpm_override(xml: str) -> str:
     if not re.search(r"<domain\b[^>]*\sxmlns:qemu=", xml):
         xml = xml.replace("<domain", f'<domain xmlns:qemu="{QEMU_NAMESPACE}"', 1)
     return xml.replace("</domain>", TPM_OVERRIDE + "</domain>", 1)
+
+
+def root_ports(xml: str) -> int:
+    """How many PCIe root ports the domain has."""
+    try:
+        root = ElementTree.fromstring(xml)  # nosec B314
+    except ElementTree.ParseError as error:
+        raise ToolError(f"cannot read the domain XML: {error}") from error
+    return len(root.findall("./devices/controller[@model='pcie-root-port']"))
+
+
+def define_domain(name: str, definition: Path) -> None:
+    """Define the domain, and undefine it again if libvirt gave it too many root ports.
+
+    libvirt assigns the ports, adding more than were asked for when the devices need them, so
+    the count is only known once it has defined the domain.
+    """
+    run(["virsh", "define", "--file", definition])
+    try:
+        ports = root_ports(run(["virsh", "dumpxml", name], capture=True).stdout)
+        if ports > MAX_PCIE_ROOT_PORTS:
+            raise ToolError(
+                f"the VM needs {ports} PCIe root ports but cannot boot with more than "
+                f"{MAX_PCIE_ROOT_PORTS}; use fewer of --add-disk, --interface, --tcp, "
+                "--graphics, --seed-iso and --cdrom"
+            )
+    except (ToolError, OSError) as error:
+        try:
+            run(["virsh", "undefine", "--nvram", name])
+        except ToolError as rollback:
+            raise ToolError(
+                f"{error}; it is still defined ({rollback}): "
+                f"remove it with `--destroy --name {name}`"
+            ) from error
+        raise
 
 
 def _disk_elements(xml: str) -> list[ElementTree.Element]:
@@ -376,6 +450,13 @@ def reuse_kept_main_disk(xml: str, name: str) -> str:
     return xml.replace(old, new, 1)
 
 
+def cdrom_disk(path: object) -> str:
+    """The ``--disk`` value that attaches ``path`` as a read-only cdrom."""
+    # virt-install splits the value like a shell word list with commas for spaces.
+    quoted = str(path).replace("\\", "\\\\").replace('"', '\\"')
+    return f'path="{quoted}",device=cdrom,bus=scsi,readonly=on'
+
+
 def build_command(
     opts: argparse.Namespace, settings: dict[str, object], macs: dict[str, str]
 ) -> list[str]:
@@ -385,6 +466,13 @@ def build_command(
     disks = ["--disk", f"size={settings['disk_size']}"]
     for size in opts.add_disk:
         disks += ["--disk", f"size={size}"]
+    # Attached as a disk: virt-install's --cdrom prints two domain documents. It goes before
+    # the seed ISO because the firmware boots the first cdrom.
+    if opts.cdrom:
+        installer = Path(opts.cdrom).resolve()
+        if not installer.is_file():
+            raise ToolError(f"installer ISO not found: {opts.cdrom}")
+        disks += ["--disk", cdrom_disk(installer)]
     seed_iso = settings.get("seed_iso")
     if seed_iso:
         if not Path(str(seed_iso)).is_file():
@@ -393,10 +481,7 @@ def build_command(
                 "(pass a prebuilt NoCloud ISO with volume label cidata)"
             )
         # Kept attached on every boot (read-only) so cloud-init always sees the same seed.
-        disks += [
-            "--disk",
-            f"path={str(seed_iso).replace(',', ',,')},device=cdrom,bus=scsi,readonly=on",
-        ]
+        disks += ["--disk", cdrom_disk(seed_iso)]
     command = [
         "virt-install",
         f"--virt-type={settings['virt_type']}",
@@ -413,20 +498,22 @@ def build_command(
         "--channel",
         "target.name=org.qemu.guest_agent.0",
         "--boot",
-        "hd,menu=on",
+        # The empty disk is tried first, so the installer runs once and then the disk boots.
+        "hd,cdrom,menu=on" if opts.cdrom else "hd,menu=on",
         "--cpu",
         "host-passthrough",
         f"--vcpus={settings['cpu_count']}",
         f"--memory={settings['mem_size']}",
         *disks,
+        # virt-install adds 14 root ports on its own, which leaves the guest unbootable.
+        "--controller",
+        f"num_pcie_root_ports={MAX_PCIE_ROOT_PORTS}",
         f"--graphics={settings['graphics']}",
         "--network",
         "none",
     ]
     # virt-install adds a TPM for the OS variant unless told otherwise, so --no-tpm must say so.
     command += ["--tpm", "none" if opts.no_tpm else "model=tpm-tis,backend.version=2.0"]
-    if opts.cdrom:
-        command += ["--cdrom", str(opts.cdrom)]
     if opts.tcp:
         command += [
             "--network",
@@ -489,7 +576,7 @@ def parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
         default=[],
         metavar="SPEC",
         help="add a NIC (repeatable): udp,PORT,LOCAL | network,NAME | bridge,NAME | user, "
-        "then optional mac=, model=, boot=N (and address= for udp)",
+        "then optional mac=, model=, boot=N from 2 (and address= for udp)",
     )
     parser.add_argument(
         "--bridge-if",
@@ -686,11 +773,16 @@ def cli(argv: Sequence[str] | None) -> int:
     )
 
     xml = run(command, capture=True).stdout
-    xml = add_interfaces(xml, interfaces)
+    xml = use_device_boot_order(add_interfaces(xml, interfaces), interfaces)
     if not opts.no_tpm and "<tpm" in xml:
         xml = add_tpm_override(xml)
     xml = reuse_kept_main_disk(xml, name)
 
+    if opts.print is not None:
+        LOG.warning(
+            "the %d PCIe root port limit is only checked when this tool defines the VM",
+            MAX_PCIE_ROOT_PORTS,
+        )
     if opts.print:
         Path(opts.print).write_text(xml, encoding="utf-8")
         LOG.info(
@@ -706,10 +798,15 @@ def cli(argv: Sequence[str] | None) -> int:
             with tempfile.TemporaryDirectory() as scratch:
                 definition = Path(scratch) / f"{name}.xml"
                 definition.write_text(xml, encoding="utf-8")
-                run(["virsh", "define", "--file", definition])
+                define_domain(name, definition)
         except (ToolError, OSError):
-            # Do not leave images behind for a VM that was never defined.
-            remove_images(created)
+            # Do not leave images behind for a VM that is not defined; keep them if it still is.
+            try:
+                if not domain_exists(name):
+                    remove_images(created)
+            except ToolError as query:
+                # The original error matters more; say what was left behind.
+                LOG.warning("%s; keeping %s", query, ", ".join(map(str, created)))
             raise
         if opts.no_start:
             LOG.info("VM defined; start it with `virsh start %s`", name)
