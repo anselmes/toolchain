@@ -1,0 +1,88 @@
+# This workflow is managed by gh actions-lock.
+
+name: Attest Build Provenance
+
+on:
+  # Fires once the Release workflow completes, regardless of which of its
+  # triggers (release published, tag push, or manual dispatch) started it.
+  # This workflow never checks out or executes code from the triggering run.
+  workflow_run: # zizmor: ignore[dangerous-triggers]
+    workflows:
+      - Release
+    types:
+      - completed
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: check
+    if: github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+    outputs:
+      built: ${{ steps.artifacts.outputs.built }}
+    steps:
+      - name: Harden Runner
+        uses: step-security/harden-runner@e14015d583714f6e62063499dc959a02595150a1 # v2.21.1
+        with:
+          egress-policy: block
+          allowed-endpoints: >
+            api.github.com:443
+            codeload.github.com:443
+            github.com:443
+            objects.githubusercontent.com:443
+            pipelines.actions.githubusercontent.com:443
+      - name: Check Release Package Artifacts
+        id: artifacts
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          COUNT="$(gh api "repos/${{ github.repository }}/actions/runs/${{ github.event.workflow_run.id }}/artifacts" \
+            --jq '[.artifacts[] | select(.name | startswith("pkg-"))] | length')"
+          echo "built=$([[ "$COUNT" -gt 0 ]] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+
+  attest:
+    name: attest
+    runs-on: ubuntu-latest
+    # actions/attest-build-provenance is unavailable for user-owned private
+    # repos ("Feature not available for user-owned private repositories") --
+    # skip rather than fail permanently until this repo goes public or moves
+    # under an org with the feature enabled.
+    if: >-
+      needs.check.outputs.built == 'true' &&
+      !(github.event.repository.private && github.event.repository.owner.type == 'User')
+    needs: check
+    permissions:
+      actions: read
+      attestations: write
+      id-token: write
+    steps:
+      - name: Harden Runner
+        uses: step-security/harden-runner@e14015d583714f6e62063499dc959a02595150a1 # v2.21.1
+        with:
+          egress-policy: block
+          allowed-endpoints: >
+            api.github.com:443
+            codeload.github.com:443
+            fulcio.sigstore.dev:443
+            github.com:443
+            objects.githubusercontent.com:443
+            pipelines.actions.githubusercontent.com:443
+            rekor.sigstore.dev:443
+            tuf-repo-cdn.sigstore.dev:443
+      - name: Download Release Artifacts
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          merge-multiple: true
+          path: release-assets
+          pattern: pkg-*
+          run-id: ${{ github.event.workflow_run.id }}
+      - name: Attest Build Provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: release-assets/*

@@ -1,3 +1,5 @@
+# This workflow is managed by gh actions-lock.
+
 name: Continuous Integration
 
 on:
@@ -31,7 +33,7 @@ jobs:
             objects.githubusercontent.com:443
             pipelines.actions.githubusercontent.com:443
             pypi.org:443
-      - name: Checkout code
+      - name: Checkout Code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
@@ -49,6 +51,30 @@ jobs:
           # commit) leaves commitlint an empty range, which it rejects. Only ever set this to
           # false or leave it empty: super-linter refuses a mix of VALIDATE_*=true and =false.
           VALIDATE_GIT_COMMITLINT: ${{ github.event_name == 'push' && github.event.commits[0] == null && 'false' || '' }}
+
+  test:
+    runs-on: ubuntu-latest
+    if: github.ref_type != 'tag'
+    needs: lint
+    steps:
+      - name: Harden Runner
+        uses: step-security/harden-runner@e14015d583714f6e62063499dc959a02595150a1 # v2.21.1
+        with:
+          egress-policy: block
+      - name: Checkout Code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Setup `uv`
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - name: Sync Python Environment
+        run: uv sync
+      - name: Test Code
+        run: |
+          echo "Testing code..."
+          make test
+          echo "Code testing complete."
 
   # dependabot auto-approve/merge and tag-triggered draft-release creation are
   # provided by anselmes/cicd's bot.yml. releaser publishes as a draft — a
