@@ -31,7 +31,7 @@ SETTINGS = {
 
 
 def seeded(seed: int) -> random.Random:
-    return random.Random(seed)  # nosec B311 - a reproducible test MAC, not a secret
+    return random.Random(seed)  # nosec B311 # a reproducible test MAC, not a secret
 
 
 def options(**overrides: object) -> argparse.Namespace:

@@ -12,11 +12,11 @@ import logging
 import os
 import re
 import shutil
-import subprocess  # nosec B404 - argument lists only, never a shell
+import subprocess  # nosec B404 # argument lists only, never a shell
 import sys
 from collections.abc import Callable, Sequence
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol
 
 LOG = logging.getLogger("toolchain")
 
@@ -196,12 +196,18 @@ def run(
     return result
 
 
-def entrypoint(main_fn: Callable[[Sequence[str] | None], int]) -> Callable[[], int]:
+class Main(Protocol):
+    """A console-script function; ``argv`` defaults to the process arguments."""
+
+    def __call__(self, argv: Sequence[str] | None = None) -> int: ...
+
+
+def entrypoint(main_fn: Callable[[Sequence[str] | None], int]) -> Main:
     """Wrap a ``main(argv)`` so ``ToolError`` prints one line and exits 1."""
 
-    def wrapper() -> int:
+    def wrapper(argv: Sequence[str] | None = None) -> int:
         try:
-            return main_fn(None)
+            return main_fn(argv)
         except ToolError as error:
             LOG.error("%s", error)
             return 1

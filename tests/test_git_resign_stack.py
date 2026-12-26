@@ -3,7 +3,7 @@
 
 import logging
 import os
-import subprocess  # nosec B404 - drives a throwaway git repository in tests
+import subprocess  # nosec B404 # drives a throwaway git repository in tests
 import tempfile
 import unittest
 from pathlib import Path

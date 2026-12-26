@@ -450,7 +450,7 @@ def build_command(
 
 
 def parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
-    parser = argparse.ArgumentParser(prog="libvirt", description=__doc__)
+    parser = argparse.ArgumentParser(prog="tools libvirt", description=__doc__)
     add_common_arguments(parser)
     parser.add_argument("-n", "--name", help=f"VM name (default {DEFAULT_NAME})")
     parser.add_argument(

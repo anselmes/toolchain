@@ -251,7 +251,7 @@ def build_command(
 
 def parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        prog="container", description=__doc__.split("\n\n", maxsplit=1)[0]
+        prog="tools container", description=__doc__.split("\n\n", maxsplit=1)[0]
     )
     add_common_arguments(parser)
     parser.add_argument(
