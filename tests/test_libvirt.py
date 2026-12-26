@@ -51,6 +51,55 @@ def domain_xml(disk: Path) -> str:
     )
 
 
+def guest_xml(extra: str = "", disks: int = 1) -> str:
+    """The devices virt-install gives an ARM guest, as far as PCIe ports go."""
+    disk = '<disk device="disk"><target bus="virtio"/></disk>'
+    return (
+        f"<domain><devices>{disk * disks}"
+        '<controller type="usb" model="qemu-xhci"/>'
+        '<channel><target type="virtio"/></channel>'
+        '<watchdog model="i6300esb"/><memballoon model="virtio"/><rng model="virtio"/>'
+        f'<tpm model="tpm-tis"/>{extra}</devices></domain>'
+    )
+
+
+SEED = '<disk device="cdrom"><target bus="scsi"/></disk>'
+NIC = '<interface type="udp"><model type="virtio"/></interface>'
+
+
+class PciePortTests(unittest.TestCase):
+    def test_virt_install_is_told_to_add_only_eight_root_ports(self) -> None:
+        cmd = libvirt.build_command(options(), SETTINGS, MACS)
+        self.assertEqual(cmd[cmd.index("--controller") + 1], "num_pcie_root_ports=8")
+
+    def test_the_default_vm_uses_six_ports(self) -> None:
+        self.assertEqual(len(libvirt.pcie_port_users(guest_xml())), 6)
+
+    def test_eight_ports_are_accepted_and_nine_refused(self) -> None:
+        libvirt.check_pcie_ports(guest_xml(SEED + NIC))
+        with self.assertRaises(ToolError) as caught:
+            libvirt.check_pcie_ports(guest_xml(SEED + NIC + NIC))
+        self.assertIn("needs 9 PCIe ports", str(caught.exception))
+
+    def test_every_extra_disk_takes_a_port(self) -> None:
+        libvirt.check_pcie_ports(guest_xml(disks=3))
+        with self.assertRaises(ToolError):
+            libvirt.check_pcie_ports(guest_xml(disks=4))
+
+    def test_the_scsi_controller_is_counted_once(self) -> None:
+        listed = SEED + SEED + '<controller type="scsi" model="virtio-scsi"/>'
+        self.assertEqual(len(libvirt.pcie_port_users(guest_xml(listed))), 7)
+
+    def test_conventional_nics_share_the_watchdog_bridge(self) -> None:
+        nic = '<interface type="user"><model type="e1000"/></interface>'
+        self.assertEqual(len(libvirt.pcie_port_users(guest_xml(nic + nic))), 6)
+
+    def test_extra_root_ports_in_the_xml_are_refused(self) -> None:
+        port = '<controller type="pci" model="pcie-root-port"/>'
+        with self.assertRaises(ToolError):
+            libvirt.check_pcie_ports(guest_xml(port * 14))
+
+
 class BuildCommandTests(unittest.TestCase):
     def test_basic_and_disks(self) -> None:
         cmd = libvirt.build_command(options(add_disk=[128]), SETTINGS, MACS)

@@ -38,6 +38,10 @@ DEFAULT_GRAPHICS = "none"
 DEFAULT_OS_VARIANT = "ubuntu24.04"
 DEFAULT_TCP_ADDRESS = "127.0.0.1"
 MAC_PREFIX = "52:54:00"  # the QEMU/libvirt prefix; locally administered, unicast
+# The guest firmware does not list block devices, from disk or CD, with more root ports than this.
+MAX_PCIE_ROOT_PORTS = 8
+# NIC models that sit on the shared pcie-to-pci bridge instead of taking a root port each.
+CONVENTIONAL_PCI_NICS = ("e1000", "rtl8139")
 VMNET_MODES = ("shared", "host", "bridged", "none")
 VMNET_BACKENDS = {
     "shared": "vmnet-shared",
@@ -277,6 +281,73 @@ def add_tpm_override(xml: str) -> str:
     return xml.replace("</domain>", TPM_OVERRIDE + "</domain>", 1)
 
 
+def pcie_port_users(xml: str) -> list[str]:
+    """One label for each device in ``xml`` that libvirt puts on its own PCIe root port.
+
+    The virtio-mmio NICs passed on the QEMU command line and the tpm-tis TPM take none.
+    """
+    devices = ElementTree.fromstring(xml).find("devices")  # nosec B314
+    if devices is None:
+        return []
+    users: list[str] = []
+    buses: set[str] = set()
+    for disk in devices.findall("disk"):
+        target = disk.find("target")
+        bus = "" if target is None else target.get("bus", "")
+        buses.add(bus)
+        if bus == "virtio":
+            users.append("virtio disk")
+    controllers = [c.get("type") for c in devices.findall("controller")]
+    if any(
+        c.get("type") == "usb" and c.get("model") != "none"
+        for c in devices.findall("controller")
+    ):
+        users.append("USB controller")  # companion controllers share one slot
+    # libvirt adds these controllers itself when a device needs one.
+    serial = any(
+        target.get("type") == "virtio"
+        for target in devices.findall("channel/target")
+        + devices.findall("console/target")
+    )
+    for kind, implied in (
+        ("virtio-serial", serial),
+        ("scsi", "scsi" in buses),
+        ("sata", "sata" in buses),
+    ):
+        users += [f"{kind} controller"] * (controllers.count(kind) or int(implied))
+    bridged = False
+    for nic in devices.findall("interface"):
+        model = nic.find("model")
+        if model is not None and model.get("type") in CONVENTIONAL_PCI_NICS:
+            bridged = True
+        else:
+            users.append("network interface")
+    for tag in ("memballoon", "rng", "video"):
+        for device in devices.findall(tag):
+            model = device.find("model") if tag == "video" else device
+            if model is None or model.get("model", model.get("type")) != "none":
+                users.append(tag)
+    bridged = bridged or any(
+        dog.get("model") == "i6300esb" for dog in devices.findall("watchdog")
+    )
+    if bridged:
+        users.append("PCI bridge (watchdog)")
+    return users
+
+
+def check_pcie_ports(xml: str) -> None:
+    """Refuse a domain that would get more than ``MAX_PCIE_ROOT_PORTS`` root ports."""
+    users = pcie_port_users(xml)
+    declared = xml.count('model="pcie-root-port"')
+    needed = max(len(users), declared)
+    if needed > MAX_PCIE_ROOT_PORTS:
+        raise ToolError(
+            f"the VM needs {needed} PCIe ports but it cannot boot with more than "
+            f"{MAX_PCIE_ROOT_PORTS}; use fewer --add-disk or --interface options. "
+            f"In use: {', '.join(users)}"
+        )
+
+
 def _disk_elements(xml: str) -> list[ElementTree.Element]:
     root = ElementTree.fromstring(xml)  # nosec B314
     return root.findall("./devices/disk[@device='disk']")
@@ -419,6 +490,9 @@ def build_command(
         f"--vcpus={settings['cpu_count']}",
         f"--memory={settings['mem_size']}",
         *disks,
+        # virt-install adds 14 root ports on its own, which leaves the guest unbootable.
+        "--controller",
+        f"num_pcie_root_ports={MAX_PCIE_ROOT_PORTS}",
         f"--graphics={settings['graphics']}",
         "--network",
         "none",
@@ -690,6 +764,7 @@ def cli(argv: Sequence[str] | None) -> int:
     if not opts.no_tpm and "<tpm" in xml:
         xml = add_tpm_override(xml)
     xml = reuse_kept_main_disk(xml, name)
+    check_pcie_ports(xml)
 
     if opts.print:
         Path(opts.print).write_text(xml, encoding="utf-8")
