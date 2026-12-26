@@ -6,17 +6,17 @@ workflows:
     '.github/workflows/attest.yml':
         - 'actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8'
         - 'actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333'
-        - 'step-security/harden-runner@e14015d583714f6e62063499dc959a02595150a1'
+        - 'step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c'
     '.github/workflows/cicd.yml':
         - 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1'
         - 'astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951'
-        - 'step-security/harden-runner@e14015d583714f6e62063499dc959a02595150a1'
+        - 'step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c'
         - 'super-linter/super-linter@2da136927bd4a73596db63044b504547c62cb854'
     '.github/workflows/release.yml':
         - 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1'
         - 'actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333'
         - 'astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951'
-        - 'step-security/harden-runner@e14015d583714f6e62063499dc959a02595150a1'
+        - 'step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c'
 dependencies:
     'actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8':
         ref: 'v4.2.2'
@@ -45,9 +45,9 @@ dependencies:
         commit: 'sha1-36300bab3f61b84e19f32b6bd26b7897f3c7e951'
         owner_id: 115962839
         repo_id: 846733598
-    'step-security/harden-runner@e14015d583714f6e62063499dc959a02595150a1':
-        ref: 'v2.21.1'
-        commit: 'sha1-e14015d583714f6e62063499dc959a02595150a1'
+    'step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c':
+        ref: 'v2.24.1'
+        commit: 'sha1-2729a7c62761011636927c1fdd6ae297c79cf96c'
         owner_id: 88700172
         repo_id: 422287306
     'super-linter/super-linter@2da136927bd4a73596db63044b504547c62cb854':

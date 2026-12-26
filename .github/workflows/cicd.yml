@@ -58,9 +58,19 @@ jobs:
     needs: lint
     steps:
       - name: Harden Runner
-        uses: step-security/harden-runner@e14015d583714f6e62063499dc959a02595150a1 # v2.21.1
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
           egress-policy: block
+          allowed-endpoints: >
+            api.github.com:443
+            codeload.github.com:443
+            files.pythonhosted.org:443
+            github.com:443
+            objects.githubusercontent.com:443
+            pypi.org:443
+            raw.githubusercontent.com:443
+            release-assets.githubusercontent.com:443
+            releases.astral.sh:443
       - name: Checkout Code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -79,8 +89,7 @@ jobs:
   # dependabot auto-approve/merge and tag-triggered draft-release creation are
   # provided by anselmes/cicd's bot.yml. releaser publishes as a draft — a
   # published release becomes immutable immediately — and release.yml flips it
-  # to published. This package attaches no assets, so it does so as soon as
-  # the draft exists.
+  # to published once the wheel is attached.
   bot:
     uses: anselmes/cicd/.github/workflows/bot.yml@d543980b235b5c5e40d5b13aaa64b532f4208446 # v0.3.8
     permissions:

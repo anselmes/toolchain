@@ -2,17 +2,17 @@
 
 name: Release
 
+# Tag push only: the bot job in cicd.yml (anselmes/cicd's bot.yml) creates the release as a
+# draft, which never fires `release: published`, and a published release is immutable, so no
+# asset could be attached to it anyway.
 on:
-  release:
-    types:
-      - published
   push:
-    # ci.yml's bot job (anselmes/cicd's bot.yml) publishes as a draft (see the
-    # release job's "Publish the GitHub Release" step below), and a draft
-    # never fires release: published on its own -- so this is the trigger
-    # that actually starts the pipeline for bot-created releases.
     tags:
       - v*
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
 
 permissions:
   contents: read
@@ -22,9 +22,19 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Harden Runner
-        uses: step-security/harden-runner@e14015d583714f6e62063499dc959a02595150a1 # v2.21.1
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
           egress-policy: block
+          allowed-endpoints: >
+            api.github.com:443
+            codeload.github.com:443
+            files.pythonhosted.org:443
+            github.com:443
+            objects.githubusercontent.com:443
+            pypi.org:443
+            raw.githubusercontent.com:443
+            release-assets.githubusercontent.com:443
+            releases.astral.sh:443
       - name: Checkout Code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -32,6 +42,16 @@ jobs:
           persist-credentials: false
       - name: Setup `uv`
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - name: Check Tag Matches Project Version
+        env:
+          TAG_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          version="v$(uv version --short)"
+          if [[ "${TAG_NAME}" != "${version}" ]]; then
+            echo "::error::Tag ${TAG_NAME} does not match pyproject.toml (${version})" >&2
+            exit 1
+          fi
       - name: Sync Python Environment
         run: uv sync
       - name: Test Code
@@ -46,9 +66,9 @@ jobs:
     permissions:
       contents: read
     with:
-      artifact-name: ""
-      name: ""
-      target: ""
+      artifact-name: pkg-toolchain
+      name: toolchain
+      target: python
 
   release:
     runs-on: ubuntu-latest
@@ -73,12 +93,11 @@ jobs:
           path: release-assets
           pattern: pkg-*
       - name: Wait GitHub Release
-        # The push-tag trigger (see the `on:` comment above) can race the
-        # bot's tag-triggered release creation in ci.yml.
+        # The bot job in cicd.yml creates the draft from the same tag push, so wait for it.
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPO: ${{ github.repository }}
-          TAG_NAME: ${{ github.event.release.tag_name || github.ref_name }}
+          TAG_NAME: ${{ github.ref_name }}
         run: |
           set -euo pipefail
           for _ in $(seq 1 30); do
@@ -91,20 +110,15 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPO: ${{ github.repository }}
-          TAG_NAME: ${{ github.event.release.tag_name || github.ref_name }}
+          TAG_NAME: ${{ github.ref_name }}
         run: |
           set -euo pipefail
-          for asset in release-assets/*; do
-            gh release upload "$TAG_NAME" "$asset" --repo "$REPO"
-          done
+          # --clobber lets a re-run replace assets on a release that is still a draft.
+          gh release upload "$TAG_NAME" release-assets/* --clobber --repo "$REPO"
       - name: Publish GitHub Release
-        # ci.yml's bot job (anselmes/cicd's bot.yml releaser) publishes as a
-        # draft (immutability locks a release the instant it's published,
-        # before assets can be attached). This package is a library and
-        # attaches no assets, so the draft is flipped to published as soon as
-        # it exists. Add any asset-building steps before this one.
+        # A release is immutable once published, so this runs only after the assets are attached.
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPO: ${{ github.repository }}
-          TAG_NAME: ${{ github.event.release.tag_name || github.ref_name }}
+          TAG_NAME: ${{ github.ref_name }}
         run: gh release edit "$TAG_NAME" --draft=false --repo "$REPO"
