@@ -109,7 +109,7 @@ def generate(
 
 
 def cli(argv: Sequence[str] | None) -> int:
-    parser = argparse.ArgumentParser(prog="genca", description=__doc__)
+    parser = argparse.ArgumentParser(prog="tools genca", description=__doc__)
     add_common_arguments(parser)
     parser.add_argument(
         "--config-dir",

@@ -388,12 +388,14 @@ def confirm(prompt: str) -> bool:
     """Ask a yes/no question; EOF or Ctrl-C counts as no so the caller can restore."""
     try:
         return input(prompt).strip().lower() == "y"
-    except (EOFError, KeyboardInterrupt):
+    except EOFError, KeyboardInterrupt:
         return False
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__.split("\n\n", maxsplit=1)[0])
+    parser = argparse.ArgumentParser(
+        prog="git resign-stack", description=__doc__.split("\n\n", maxsplit=1)[0]
+    )
     parser.add_argument(
         "branches",
         nargs="*",

@@ -2,7 +2,7 @@
 # Copyright (c) 2026 Schubert Anselme <schubert@anselm.es>
 """Launch a QEMU virtual machine (x86_64, arm64 or riscv64) with optional swtpm TPM.
 
-Arguments for QEMU itself go after ``--`` (for example ``qemu disk.img -- -vnc :1``).
+Arguments for QEMU itself go after ``--`` (for example ``tools qemu disk.img -- -vnc :1``).
 """
 
 import argparse
@@ -317,7 +317,7 @@ class Tpm:
 def parse_args(argv: Sequence[str] | None) -> tuple[argparse.Namespace, list[str]]:
     # No short options and no abbreviations: QEMU's single-dash flags (-vnc) must never be parsed here.
     parser = argparse.ArgumentParser(
-        prog="qemu",
+        prog="tools qemu",
         description=__doc__.split("\n\n", maxsplit=1)[0],
         allow_abbrev=False,
     )

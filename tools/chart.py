@@ -198,7 +198,7 @@ def check_unique_packages(packages: Sequence[tuple[ChartRef, Path]]) -> None:
 
 def parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        prog="chart", description=__doc__.split("\n\n", maxsplit=1)[0]
+        prog="tools chart", description=__doc__.split("\n\n", maxsplit=1)[0]
     )
     add_common_arguments(parser)
     parser.add_argument("--registry", help="OCI registry, e.g. oci://host/path")

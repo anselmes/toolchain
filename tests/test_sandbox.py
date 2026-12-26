@@ -42,12 +42,12 @@ class CliTests(unittest.TestCase):
         def fake_run(command: list, **_: object) -> mock.Mock:
             command = [str(part) for part in command]
             calls.append(command)
-            if command[:2] == ["docker", "info"]:
+            if command[:2] in (["docker", "info"], ["container", "system"]):
                 return mock.Mock(
                     returncode=0 if docker_ok else 1,
                     stderr="permission denied while trying to connect\n",
                 )
-            if fail_on and command[2:3] == [fail_on]:
+            if fail_on and fail_on in command[1:3]:
                 raise ToolError(f"command failed: {command}")
             return mock.Mock(returncode=0, stdout="")
 
@@ -56,7 +56,7 @@ class CliTests(unittest.TestCase):
             mock.patch.object(sandbox, "require_commands"),
             mock.patch.object(sandbox, "run", fake_run),
             mock.patch.object(
-                sandbox, "is_running", side_effect=lambda _: next(states)
+                sandbox, "is_running", side_effect=lambda *_: next(states)
             ),
             mock.patch.object(sandbox, "exists", return_value=exists),
             mock.patch.object(sandbox.time, "sleep"),
@@ -71,7 +71,7 @@ class CliTests(unittest.TestCase):
         stdout = io.StringIO()
         with contextlib.redirect_stdout(stdout):
             self.assertEqual(sandbox.cli([]), 0)
-        self.assertIn("usage: sandbox", stdout.getvalue())
+        self.assertIn("usage: tools sandbox", stdout.getvalue())
 
     def test_an_empty_exec_is_rejected(self) -> None:
         with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
@@ -136,6 +136,74 @@ class CliTests(unittest.TestCase):
         with self.assertRaises(ToolError) as caught:
             self.run_cli(["--cleanup"], docker_ok=False)
         self.assertIn("permission denied", str(caught.exception))
+
+    def test_the_apple_runtime_uses_its_own_commands(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            calls = self.run_cli(
+                ["--runtime", "container", "--init", "--workspace", tmp], exists=True
+            )
+        self.assertEqual(
+            [call[:2] for call in calls],
+            [["container", "system"], ["container", "rm"], ["container", "run"]],
+        )
+
+    def test_the_runtime_comes_from_the_environment(self) -> None:
+        with mock.patch.dict("os.environ", {"TOOLCHAIN_SANDBOX_RUNTIME": "container"}):
+            calls = self.run_cli(["--exec", "true"], running=[True])
+        self.assertEqual(calls[-1][:2], ["container", "exec"])
+
+    def test_an_unknown_runtime_is_rejected(self) -> None:
+        with mock.patch.dict("os.environ", {"TOOLCHAIN_SANDBOX_RUNTIME": "podman"}):
+            with self.assertRaises(ToolError):
+                self.run_cli(["--cleanup"])
+
+    def test_a_stopped_apple_service_says_how_to_start_it(self) -> None:
+        with self.assertRaises(ToolError) as caught:
+            with (
+                mock.patch.object(sandbox, "require_commands"),
+                mock.patch.object(
+                    sandbox,
+                    "run",
+                    return_value=mock.Mock(returncode=1, stderr="", stdout=""),
+                ),
+            ):
+                sandbox.cli(["--runtime", "container", "--cleanup"])
+        self.assertIn("container system start", str(caught.exception))
+
+
+class InspectTests(unittest.TestCase):
+    def state(self, runtime: str, stdout: str, code: int = 0) -> tuple[bool, bool]:
+        result = mock.Mock(returncode=code, stdout=stdout)
+        with mock.patch.object(sandbox, "run", return_value=result):
+            return sandbox.exists(runtime, "s"), sandbox.is_running(runtime, "s")
+
+    def test_each_runtime_reports_its_state_differently(self) -> None:
+        for runtime, stdout, expected in (
+            ("docker", '[{"State": {"Running": true}}]', (True, True)),
+            ("docker", '[{"State": {"Running": false}}]', (True, False)),
+            ("container", '[{"status": {"state": "running"}}]', (True, True)),
+            ("container", '[{"status": {"state": "stopped"}}]', (True, False)),
+            ("container", '[{"status": "running"}]', (True, True)),
+            ("container", "[]", (False, False)),
+        ):
+            with self.subTest(runtime=runtime, stdout=stdout):
+                self.assertEqual(self.state(runtime, stdout), expected)
+
+    def test_a_failed_inspect_means_no_container(self) -> None:
+        self.assertEqual(self.state("docker", "", code=1), (False, False))
+
+    def test_unreadable_output_is_an_error(self) -> None:
+        with self.assertRaises(ToolError):
+            self.state("container", "not json")
+
+
+class ApplePrivilegeTests(unittest.TestCase):
+    def test_capabilities_replace_privileged_and_host_mounts(self) -> None:
+        cmd = sandbox.run_command("s", "img", Path("/w"), "/c", "/init", "container")
+        self.assertEqual(cmd[:2], ["container", "run"])
+        self.assertEqual(cmd[cmd.index("--cap-add") + 1], "ALL")
+        for absent in ("--privileged", "--cgroupns", "/dev:/dev"):
+            self.assertNotIn(absent, cmd)
 
 
 if __name__ == "__main__":

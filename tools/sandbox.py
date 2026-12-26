@@ -1,11 +1,13 @@
 # SPDX-License-Identifier: GPL-3.0
 # Copyright (c) 2026 Schubert Anselme <schubert@anselm.es>
-"""Manage a privileged Docker sandbox container for development and testing.
+"""Manage a privileged sandbox container for development and testing.
 
+It runs on Docker (the default) or Apple's `container` (--runtime container).
 Actions run in this order when combined: --init, --shell, --exec, --cleanup.
 """
 
 import argparse
+import json
 import logging
 import time
 from collections.abc import Sequence
@@ -31,18 +33,47 @@ DEFAULT_USER = "ubuntu"
 DEFAULT_SHELL = "/bin/zsh"
 DEFAULT_INIT = "/lib/systemd/systemd"
 DEFAULT_WAIT_S = 3
+# Runtime name (also its executable) -> words that precede a container subcommand.
+RUNTIMES = {"docker": ["docker", "container"], "container": ["container"]}
+DEFAULT_RUNTIME = "docker"
+
+
+def parse_runtime(value: object) -> str:
+    """Return ``value`` if it names a supported container runtime."""
+    if str(value) not in RUNTIMES:
+        raise ToolError(f"runtime must be one of {', '.join(RUNTIMES)}, not {value!r}")
+    return str(value)
+
+
+def privilege_args(runtime: str) -> list[str]:
+    """``run`` options that give the sandbox the privileges it needs."""
+    if runtime == "container":
+        # Each container is its own VM: there is no host cgroup tree or /dev to share.
+        return ["--cap-add", "ALL"]
+    return [
+        "--privileged",
+        "--cgroupns",
+        "host",
+        "--volume",
+        "/dev:/dev",
+        "--volume",
+        "/sys/fs/cgroup:/sys/fs/cgroup:rw",
+    ]
 
 
 def run_command(
-    name: str, image: str, workspace: Path, container_workspace: str, init: str
+    name: str,
+    image: str,
+    workspace: Path,
+    container_workspace: str,
+    init: str,
+    runtime: str = DEFAULT_RUNTIME,
 ) -> list[str]:
-    """``docker container run`` argv for the sandbox."""
+    """``run`` argv for the sandbox."""
     return [
-        "docker",
-        "container",
+        *RUNTIMES[runtime],
         "run",
         "--rm",
-        "--privileged",
         "--detach",
         "--interactive",
         "--tty",
@@ -50,12 +81,7 @@ def run_command(
         name,
         "--user",
         "root",
-        "--cgroupns",
-        "host",
-        "--volume",
-        "/dev:/dev",
-        "--volume",
-        "/sys/fs/cgroup:/sys/fs/cgroup:rw",
+        *privilege_args(runtime),
         "--volume",
         f"{workspace}:{container_workspace}",
         "--workdir",
@@ -65,29 +91,62 @@ def run_command(
     ]
 
 
-def is_running(name: str) -> bool:
-    result = run(
-        ["docker", "container", "inspect", "-f", "{{.State.Running}}", name],
-        capture=True,
-        check=False,
-    )
-    return result.returncode == 0 and result.stdout.strip() == "true"
+def inspect(runtime: str, name: str) -> dict | None:
+    """The runtime's description of the container, or None when it does not exist."""
+    result = run([*RUNTIMES[runtime], "inspect", name], capture=True, check=False)
+    if result.returncode != 0:
+        return None
+    try:
+        found = json.loads(result.stdout)
+    except json.JSONDecodeError as error:
+        raise ToolError(f"unexpected output from {runtime} inspect: {error}") from error
+    # Some `container` releases report a missing container as an empty list.
+    return found[0] if found else None
 
 
-def exists(name: str) -> bool:
-    return (
-        run(
-            ["docker", "container", "inspect", name], capture=True, check=False
-        ).returncode
-        == 0
+def is_running(runtime: str, name: str) -> bool:
+    info = inspect(runtime, name)
+    if info is None:
+        return False
+    if runtime == "docker":
+        return bool(info.get("State", {}).get("Running"))
+    status = info.get("status")
+    # Older `container` releases give the state as a plain string.
+    state = status.get("state") if isinstance(status, dict) else status
+    return state == "running"
+
+
+def exists(runtime: str, name: str) -> bool:
+    return inspect(runtime, name) is not None
+
+
+def require_runtime(runtime: str) -> None:
+    """Fail with the runtime's own explanation when it cannot be used."""
+    require_commands(runtime)
+    probe = (
+        ["docker", "info"] if runtime == "docker" else ["container", "system", "status"]
     )
+    info = run(probe, capture=True, check=False)
+    if info.returncode != 0:
+        detail = (info.stderr or info.stdout or "").strip().splitlines()
+        hint = (
+            "the daemon is not running"
+            if runtime == "docker"
+            else "run `container system start`"
+        )
+        raise ToolError(f"cannot use {runtime}: {detail[-1] if detail else hint}")
 
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        prog="sandbox", description=__doc__.split("\n\n", maxsplit=1)[0]
+        prog="tools sandbox", description=__doc__.split("\n\n", maxsplit=1)[0]
     )
     add_common_arguments(parser)
+    parser.add_argument(
+        "--runtime",
+        choices=RUNTIMES,
+        help=f"container runtime (default {DEFAULT_RUNTIME})",
+    )
     parser.add_argument(
         "--init", action="store_true", help="create and start the sandbox"
     )
@@ -130,20 +189,18 @@ def cli(argv: Sequence[str] | None) -> int:
     s = Settings("sandbox", load_config(opts.config))
     name = s.get("name", opts.name, default=DEFAULT_NAME)
     user = s.get("user", opts.user, default=DEFAULT_USER)
-    require_commands("docker")
-    info = run(["docker", "info"], capture=True, check=False)
-    if info.returncode != 0:
-        detail = (info.stderr or "").strip().splitlines()
-        raise ToolError(
-            f"cannot use Docker: {detail[-1] if detail else 'the daemon is not running'}"
-        )
+    runtime = s.get(
+        "runtime", opts.runtime, default=DEFAULT_RUNTIME, cast=parse_runtime
+    )
+    require_runtime(runtime)
+    container = RUNTIMES[runtime]
 
     if opts.init:
-        if is_running(name):
+        if is_running(runtime, name):
             LOG.warning("Sandbox %s is already running", name)
         else:
-            if exists(name):
-                run(["docker", "container", "rm", name], capture=True)
+            if exists(runtime, name):
+                run([*container, "rm", name], capture=True)
             workspace = (
                 Path(s.get("workspace", opts.workspace, default=str(Path.cwd())))
                 .expanduser()
@@ -164,21 +221,21 @@ def cli(argv: Sequence[str] | None) -> int:
                         default=DEFAULT_CONTAINER_WORKSPACE,
                     ),
                     s.get("init_command", default=DEFAULT_INIT),
+                    runtime,
                 )
             )
             time.sleep(s.get("wait_seconds", default=DEFAULT_WAIT_S, cast=float))
-            if not is_running(name):
+            if not is_running(runtime, name):
                 raise ToolError("failed to create the sandbox")
             LOG.info("Sandbox created")
 
     if opts.shell or opts.command:
-        if not is_running(name):
+        if not is_running(runtime, name):
             raise ToolError("sandbox is not running; use --init first")
     if opts.shell:
         run(
             [
-                "docker",
-                "container",
+                *container,
                 "exec",
                 "--user",
                 user,
@@ -192,8 +249,7 @@ def cli(argv: Sequence[str] | None) -> int:
     if opts.command:
         run(
             [
-                "docker",
-                "container",
+                *container,
                 "exec",
                 "--user",
                 user,
@@ -205,16 +261,16 @@ def cli(argv: Sequence[str] | None) -> int:
         )
 
     if opts.cleanup:
-        if not exists(name):
+        if not exists(runtime, name):
             LOG.warning("No sandbox container to clean up")
         else:
-            if is_running(name):
-                # Started with --rm, so docker removes it once it has stopped; removing it
+            if is_running(runtime, name):
+                # Started with --rm, so the runtime removes it once it has stopped; removing it
                 # here as well would race with that.
-                run(["docker", "container", "stop", name], capture=True)
+                run([*container, "stop", name], capture=True)
             else:
-                # A stopped leftover (for example from a crashed daemon).
-                run(["docker", "container", "rm", name], capture=True)
+                # A stopped leftover (for example from a crashed runtime).
+                run([*container, "rm", name], capture=True)
             LOG.info("Sandbox cleaned up")
     return 0
 

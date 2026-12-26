@@ -331,7 +331,7 @@ def create_disks(xml: str, sizes_gb: Sequence[int]) -> list[Path]:
             # Track it first: a failed qemu-img can leave a partial file behind.
             created.append(path)
             run(["qemu-img", "create", "-f", "qcow2", path, f"{size}G"])
-    except (ToolError, OSError):
+    except ToolError, OSError:
         # Do not leave half a set of images behind to block the next attempt.
         remove_images(created)
         raise
@@ -450,7 +450,7 @@ def build_command(
 
 
 def parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
-    parser = argparse.ArgumentParser(prog="libvirt", description=__doc__)
+    parser = argparse.ArgumentParser(prog="tools libvirt", description=__doc__)
     add_common_arguments(parser)
     parser.add_argument("-n", "--name", help=f"VM name (default {DEFAULT_NAME})")
     parser.add_argument(
@@ -707,7 +707,7 @@ def cli(argv: Sequence[str] | None) -> int:
                 definition = Path(scratch) / f"{name}.xml"
                 definition.write_text(xml, encoding="utf-8")
                 run(["virsh", "define", "--file", definition])
-        except (ToolError, OSError):
+        except ToolError, OSError:
             # Do not leave images behind for a VM that was never defined.
             remove_images(created)
             raise
