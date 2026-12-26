@@ -16,7 +16,7 @@ build: ## Build the wheel into dist/
 
 install: build ## Install the commands with uv tool
 	uv tool install --force dist/toolchain-*.whl
-	uv tool update-shell
+	-uv tool update-shell # exits non-zero if the shell config is current but not yet reloaded
 
 uninstall: ## Remove the uv tool installation
 	uv tool uninstall toolchain

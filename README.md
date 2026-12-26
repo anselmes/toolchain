@@ -86,7 +86,8 @@ uv tool update-shell # adds that directory to PATH if it is missing; then open a
 uv pip install dist/toolchain-*.whl --system --break-system-packages
 ```
 
-From a checkout, `make install` builds the wheel and runs the isolated install.
+From a checkout, `make install` builds the wheel, runs the isolated install and then `uv tool update-shell`.
+Open a new shell afterwards.
 
 ### Uninstall
 
