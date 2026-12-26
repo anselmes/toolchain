@@ -53,38 +53,11 @@ jobs:
           VALIDATE_GIT_COMMITLINT: ${{ github.event_name == 'push' && github.event.commits[0] == null && 'false' || '' }}
 
   test:
-    runs-on: ubuntu-latest
+    uses: ./.github/workflows/test.yml
     if: github.ref_type != 'tag'
     needs: lint
-    steps:
-      - name: Harden Runner
-        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
-        with:
-          egress-policy: block
-          allowed-endpoints: >
-            api.github.com:443
-            codeload.github.com:443
-            files.pythonhosted.org:443
-            github.com:443
-            objects.githubusercontent.com:443
-            pypi.org:443
-            raw.githubusercontent.com:443
-            release-assets.githubusercontent.com:443
-            releases.astral.sh:443
-      - name: Checkout Code
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - name: Setup `uv`
-        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-      - name: Sync Python Environment
-        run: uv sync
-      - name: Test Code
-        run: |
-          echo "Testing code..."
-          make test
-          echo "Code testing complete."
+    permissions:
+      contents: read
 
   # dependabot auto-approve/merge and tag-triggered draft-release creation are
   # provided by anselmes/cicd's bot.yml. releaser publishes as a draft — a
@@ -98,12 +71,10 @@ jobs:
       pull-requests: write
       repository-projects: write
 
-  # trivy.yml's SARIF-to-code-scanning upload only ever runs on
-  # `main`+push, and fails there: GitHub Advanced Security (required for
-  # code scanning on private repos) isn't purchasable for a user-owned
-  # account -- confirmed via the REST API (security_and_analysis: null).
-  # The scan itself still runs and succeeds everywhere else, so only skip
-  # the one combination that's guaranteed to fail.
+  # trivy.yml's SARIF-to-code-scanning upload only ever runs on `main`+push, and
+  # fails there on a private, user-owned repository: GitHub Advanced Security
+  # (required for code scanning on private repos) isn't purchasable for a user
+  # account. Skip only that combination.
   trivy:
     uses: anselmes/cicd/.github/workflows/trivy.yml@d543980b235b5c5e40d5b13aaa64b532f4208446 # v0.3.8
     if: >-
