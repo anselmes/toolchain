@@ -48,7 +48,7 @@ external programs, which are checked when it starts:
 
 ## Installation
 
-Installing the wheel puts four commands on your `PATH`: `tools`, `flash-esp`, `chatgpt-export-parser` and
+Installing the wheel provides four commands: `tools`, `flash-esp`, `chatgpt-export-parser` and
 `git-resign-stack`.
 
 ### Get the wheel
@@ -74,8 +74,9 @@ make build
 
 ```bash
 # Isolated (recommended): its own uv-managed environment, with only these commands
-# on PATH (~/.local/bin). No system Python involved and no dependency conflicts.
+# in uv's tool directory (~/.local/bin). No system Python involved and no dependency conflicts.
 uv tool install dist/toolchain-*.whl
+uv tool update-shell # adds that directory to PATH if it is missing; then open a new shell
 
 # System-wide: into the system Python's site-packages. It needs a system Python 3.14
 # or later. `--break-system-packages` overrides the PEP 668 guard that Homebrew and
