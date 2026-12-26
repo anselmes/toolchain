@@ -59,7 +59,8 @@ and verify its build provenance:
 ```bash
 gh release download <tag> --repo anselmes/toolchain --pattern '*.whl' --dir dist
 gh attestation verify dist/toolchain-*.whl --repo anselmes/toolchain \
-  --signer-workflow anselmes/cicd/.github/workflows/attest.yml
+  --signer-workflow anselmes/cicd/.github/workflows/attest.yml \
+  --cert-oidc-issuer https://token.actions.githubusercontent.com/anselmes
 ```
 
 Or build it from a checkout:
