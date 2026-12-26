@@ -86,9 +86,9 @@ class PciePortTests(unittest.TestCase):
         for part in ("9 PCIe root ports", "undefine failed", "still defined"):
             self.assertIn(part, str(caught.exception))
 
-    def test_virt_install_is_told_to_add_only_eight_root_ports(self) -> None:
+    def test_virt_install_leaves_a_root_port_for_the_watchdog_bridge(self) -> None:
         cmd = libvirt.build_command(options(), SETTINGS, MACS)
-        self.assertEqual(cmd[cmd.index("--controller") + 1], "num_pcie_root_ports=8")
+        self.assertEqual(cmd[cmd.index("--controller") + 1], "num_pcie_root_ports=7")
 
     def test_a_domain_with_eight_ports_stays_defined(self) -> None:
         self.assertEqual([call[1] for call in self.define(8)], ["define", "dumpxml"])
