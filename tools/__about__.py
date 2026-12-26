@@ -30,7 +30,7 @@ def _git_describe() -> str | None:
             cwd=_ROOT,
             check=True,
         )
-    except OSError, subprocess.CalledProcessError:
+    except (OSError, subprocess.CalledProcessError):
         return None
     return result.stdout.strip() or None
 

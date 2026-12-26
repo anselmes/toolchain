@@ -22,8 +22,8 @@ class VersionTests(unittest.TestCase):
         env.start()
         self.addCleanup(env.stop)
         about.os.environ.pop("VERSION", None)
-        self.run = self.patch("tools.__about__.subprocess.run")
-        self.run.return_value = mock.Mock(stdout="v1.2.3-4-gabc\n")
+        self.git = self.patch("tools.__about__.subprocess.run")
+        self.git.return_value = mock.Mock(stdout="v1.2.3-4-gabc\n")
         self.installed = self.patch("tools.__about__.metadata.version")
         self.installed.return_value = "1.2.0"
 
@@ -43,11 +43,11 @@ class VersionTests(unittest.TestCase):
 
     def test_installed_copy_never_asks_git(self) -> None:
         self.assertEqual(about.get_version(), "1.2.0")
-        self.run.assert_not_called()
+        self.git.assert_not_called()
 
     def test_git_failure_falls_back_to_metadata(self) -> None:
         (self.root / ".git").mkdir()
-        self.run.side_effect = subprocess.CalledProcessError(128, "git")
+        self.git.side_effect = subprocess.CalledProcessError(128, "git")
         self.assertEqual(about.get_version(), "1.2.0")
 
     def test_dev_when_nothing_is_known(self) -> None:

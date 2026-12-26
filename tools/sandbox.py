@@ -10,7 +10,8 @@ import argparse
 import json
 import logging
 import time
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
 from pathlib import Path
 
 from tools.common import (
@@ -33,9 +34,62 @@ DEFAULT_USER = "ubuntu"
 DEFAULT_SHELL = "/bin/zsh"
 DEFAULT_INIT = "/lib/systemd/systemd"
 DEFAULT_WAIT_S = 3
-# Runtime name (also its executable) -> words that precede a container subcommand.
-RUNTIMES = {"docker": ["docker", "container"], "container": ["container"]}
 DEFAULT_RUNTIME = "docker"
+
+
+@dataclass(frozen=True)
+class Runtime:
+    """Everything that differs between the supported container runtimes."""
+
+    prefix: tuple[str, ...]  # words before a container subcommand
+    privilege_args: tuple[
+        str, ...
+    ]  # `run` options that give the sandbox its privileges
+    probe: tuple[str, ...]  # command that fails when the runtime cannot be used
+    unavailable: str  # explanation when the probe prints nothing
+    hint: str  # appended to every probe failure
+    is_running: Callable[[dict], bool]  # reads the `inspect` description
+
+
+def _docker_is_running(info: dict) -> bool:
+    return bool(info.get("State", {}).get("Running"))
+
+
+def _container_is_running(info: dict) -> bool:
+    status = info.get("status")
+    # Older `container` releases give the state as a plain string.
+    value = status.get("state") if isinstance(status, dict) else status
+    return value == "running"
+
+
+# Keyed by runtime name, which is also its executable.
+RUNTIMES = {
+    "docker": Runtime(
+        prefix=("docker", "container"),
+        privilege_args=(
+            "--privileged",
+            "--cgroupns",
+            "host",
+            "--volume",
+            "/dev:/dev",
+            "--volume",
+            "/sys/fs/cgroup:/sys/fs/cgroup:rw",
+        ),
+        probe=("docker", "info"),
+        unavailable="the daemon is not running",
+        hint="",
+        is_running=_docker_is_running,
+    ),
+    "container": Runtime(
+        prefix=("container",),
+        # Each container is its own VM: there is no host cgroup tree or /dev to share.
+        privilege_args=("--cap-add", "ALL"),
+        probe=("container", "system", "status"),
+        unavailable="the service is not running",
+        hint="; run `container system start`",
+        is_running=_container_is_running,
+    ),
+}
 
 
 def parse_runtime(value: object) -> str:
@@ -43,22 +97,6 @@ def parse_runtime(value: object) -> str:
     if str(value) not in RUNTIMES:
         raise ToolError(f"runtime must be one of {', '.join(RUNTIMES)}, not {value!r}")
     return str(value)
-
-
-def privilege_args(runtime: str) -> list[str]:
-    """``run`` options that give the sandbox the privileges it needs."""
-    if runtime == "container":
-        # Each container is its own VM: there is no host cgroup tree or /dev to share.
-        return ["--cap-add", "ALL"]
-    return [
-        "--privileged",
-        "--cgroupns",
-        "host",
-        "--volume",
-        "/dev:/dev",
-        "--volume",
-        "/sys/fs/cgroup:/sys/fs/cgroup:rw",
-    ]
 
 
 def run_command(
@@ -71,7 +109,7 @@ def run_command(
 ) -> list[str]:
     """``run`` argv for the sandbox."""
     return [
-        *RUNTIMES[runtime],
+        *RUNTIMES[runtime].prefix,
         "run",
         "--rm",
         "--detach",
@@ -81,7 +119,7 @@ def run_command(
         name,
         "--user",
         "root",
-        *privilege_args(runtime),
+        *RUNTIMES[runtime].privilege_args,
         "--volume",
         f"{workspace}:{container_workspace}",
         "--workdir",
@@ -91,50 +129,31 @@ def run_command(
     ]
 
 
-def inspect(runtime: str, name: str) -> dict | None:
-    """The runtime's description of the container, or None when it does not exist."""
-    result = run([*RUNTIMES[runtime], "inspect", name], capture=True, check=False)
+def state(runtime: str, name: str) -> str:
+    """``"absent"``, ``"stopped"`` or ``"running"``, from a single ``inspect``."""
+    spec = RUNTIMES[runtime]
+    result = run([*spec.prefix, "inspect", name], capture=True, check=False)
     if result.returncode != 0:
-        return None
+        return "absent"
     try:
         found = json.loads(result.stdout)
     except json.JSONDecodeError as error:
         raise ToolError(f"unexpected output from {runtime} inspect: {error}") from error
     # Some `container` releases report a missing container as an empty list.
-    return found[0] if found else None
-
-
-def is_running(runtime: str, name: str) -> bool:
-    info = inspect(runtime, name)
-    if info is None:
-        return False
-    if runtime == "docker":
-        return bool(info.get("State", {}).get("Running"))
-    status = info.get("status")
-    # Older `container` releases give the state as a plain string.
-    state = status.get("state") if isinstance(status, dict) else status
-    return state == "running"
-
-
-def exists(runtime: str, name: str) -> bool:
-    return inspect(runtime, name) is not None
+    if not found:
+        return "absent"
+    return "running" if spec.is_running(found[0]) else "stopped"
 
 
 def require_runtime(runtime: str) -> None:
     """Fail with the runtime's own explanation when it cannot be used."""
     require_commands(runtime)
-    probe = (
-        ["docker", "info"] if runtime == "docker" else ["container", "system", "status"]
-    )
-    info = run(probe, capture=True, check=False)
+    spec = RUNTIMES[runtime]
+    info = run(list(spec.probe), capture=True, check=False)
     if info.returncode != 0:
-        detail = (info.stderr or info.stdout or "").strip().splitlines()
-        hint = (
-            "the daemon is not running"
-            if runtime == "docker"
-            else "run `container system start`"
-        )
-        raise ToolError(f"cannot use {runtime}: {detail[-1] if detail else hint}")
+        lines = (info.stderr or info.stdout or "").strip().splitlines()
+        detail = lines[-1] if lines else spec.unavailable
+        raise ToolError(f"cannot use {runtime}: {detail}{spec.hint}")
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -193,13 +212,14 @@ def cli(argv: Sequence[str] | None) -> int:
         "runtime", opts.runtime, default=DEFAULT_RUNTIME, cast=parse_runtime
     )
     require_runtime(runtime)
-    container = RUNTIMES[runtime]
+    container = RUNTIMES[runtime].prefix
 
     if opts.init:
-        if is_running(runtime, name):
+        current = state(runtime, name)
+        if current == "running":
             LOG.warning("Sandbox %s is already running", name)
         else:
-            if exists(runtime, name):
+            if current == "stopped":
                 run([*container, "rm", name], capture=True)
             workspace = (
                 Path(s.get("workspace", opts.workspace, default=str(Path.cwd())))
@@ -225,13 +245,12 @@ def cli(argv: Sequence[str] | None) -> int:
                 )
             )
             time.sleep(s.get("wait_seconds", default=DEFAULT_WAIT_S, cast=float))
-            if not is_running(runtime, name):
+            if state(runtime, name) != "running":
                 raise ToolError("failed to create the sandbox")
             LOG.info("Sandbox created")
+    elif (opts.shell or opts.command) and state(runtime, name) != "running":
+        raise ToolError("sandbox is not running; use --init first")
 
-    if opts.shell or opts.command:
-        if not is_running(runtime, name):
-            raise ToolError("sandbox is not running; use --init first")
     if opts.shell:
         run(
             [
@@ -261,16 +280,17 @@ def cli(argv: Sequence[str] | None) -> int:
         )
 
     if opts.cleanup:
-        if not exists(runtime, name):
+        current = state(runtime, name)
+        if current == "absent":
             LOG.warning("No sandbox container to clean up")
         else:
-            if is_running(runtime, name):
-                # Started with --rm, so the runtime removes it once it has stopped; removing it
-                # here as well would race with that.
-                run([*container, "stop", name], capture=True)
-            else:
-                # A stopped leftover (for example from a crashed runtime).
-                run([*container, "rm", name], capture=True)
+            # A running one was started with --rm, so the runtime removes it once it has
+            # stopped; removing it here as well would race with that. A stopped one is a
+            # leftover (for example from a crashed runtime).
+            run(
+                [*container, "stop" if current == "running" else "rm", name],
+                capture=True,
+            )
             LOG.info("Sandbox cleaned up")
     return 0
 

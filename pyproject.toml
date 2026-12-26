@@ -13,6 +13,11 @@ chatgpt-export-parser = "tools.chatgpt_export_parser:main"
 flash-esp = "tools.flash_esp:main"
 git-resign-stack = "tools.git_resign_stack:main"
 
+# CI's linters do not all parse Python 3.14 yet: keep black from removing the parentheses in
+# `except (A, B):`, which 3.14 makes optional.
+[tool.black]
+target-version = ["py313"]
+
 [build-system]
 requires = ["uv_build>=0.9,<0.15"]
 build-backend = "uv_build"
