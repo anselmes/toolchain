@@ -2,7 +2,8 @@
 # Copyright (c) 2026 Schubert Anselme <schubert@anselm.es>
 """Manage a privileged sandbox container for development and testing.
 
-It runs on Docker (the default) or Apple's `container` (--runtime container).
+It runs on Docker (the default) as a privileged container, or on Apple's `container`
+(--runtime container) as a container machine, which boots the image's init system.
 Actions run in this order when combined: --init, --shell, --exec, --cleanup.
 """
 
@@ -10,6 +11,7 @@ import argparse
 import json
 import logging
 import re
+import shlex
 import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
@@ -43,52 +45,36 @@ class Runtime:
     """Everything that differs between the supported container runtimes."""
 
     prefix: tuple[str, ...]  # words before a container subcommand
-    privilege_args: tuple[
-        str, ...
-    ]  # `run` options that give the sandbox its privileges
     probe: tuple[str, ...]  # command that fails when the runtime cannot be used
     unavailable: str  # explanation when the probe prints nothing
     hint: str  # appended to every probe failure
-    is_running: Callable[[dict], bool]  # reads the `inspect` description
+    is_running: Callable[[dict], bool]  # reads the runtime's JSON description
 
 
 def _docker_is_running(info: dict) -> bool:
     return bool(info.get("State", {}).get("Running"))
 
 
-def _container_is_running(info: dict) -> bool:
-    status = info.get("status")
-    # Older `container` releases give the state as a plain string.
-    value = status.get("state") if isinstance(status, dict) else status
-    return value == "running"
+def _machine_is_running(info: dict) -> bool:
+    return info.get("status") == "running"
 
 
 # Keyed by runtime name, which is also its executable.
 RUNTIMES = {
     "docker": Runtime(
         prefix=("docker", "container"),
-        privilege_args=(
-            "--privileged",
-            "--cgroupns",
-            "host",
-            "--volume",
-            "/dev:/dev",
-            "--volume",
-            "/sys/fs/cgroup:/sys/fs/cgroup:rw",
-        ),
         probe=("docker", "info"),
         unavailable="the daemon is not running",
         hint="",
         is_running=_docker_is_running,
     ),
     "container": Runtime(
-        prefix=("container",),
-        # Each container is its own VM: there is no host cgroup tree or /dev to share.
-        privilege_args=("--cap-add", "ALL"),
-        probe=("container", "system", "status"),
+        prefix=("container", "machine"),
+        # A real API call: `system status` can fail while the API server still answers.
+        probe=("container", "machine", "list", "--quiet"),
         unavailable="the service is not running",
         hint="; run `container system start`",
-        is_running=_container_is_running,
+        is_running=_machine_is_running,
     ),
 }
 
@@ -106,11 +92,10 @@ def run_command(
     workspace: Path,
     container_workspace: str,
     init: str,
-    runtime: str = DEFAULT_RUNTIME,
 ) -> list[str]:
-    """``run`` argv for the sandbox."""
+    """``docker container run`` argv for the sandbox."""
     return [
-        *RUNTIMES[runtime].prefix,
+        *RUNTIMES["docker"].prefix,
         "run",
         "--rm",
         "--detach",
@@ -120,7 +105,13 @@ def run_command(
         name,
         "--user",
         "root",
-        *RUNTIMES[runtime].privilege_args,
+        "--privileged",
+        "--cgroupns",
+        "host",
+        "--volume",
+        "/dev:/dev",
+        "--volume",
+        "/sys/fs/cgroup:/sys/fs/cgroup:rw",
         "--volume",
         f"{workspace}:{container_workspace}",
         "--workdir",
@@ -130,8 +121,66 @@ def run_command(
     ]
 
 
+def machine_create_command(name: str, image: str) -> list[str]:
+    """``container machine create`` argv; it also boots the machine.
+
+    A machine takes no volumes: it mounts the whole home directory at the same path.
+    """
+    return [
+        *RUNTIMES["container"].prefix,
+        "create",
+        "--name",
+        name,
+        "--home-mount",
+        "rw",
+        image,
+    ]
+
+
+def machine_run_command(
+    name: str,
+    command: Sequence[str],
+    *,
+    user: str | None = None,
+    workdir: Path | None = None,
+    interactive: bool = False,
+) -> list[str]:
+    """``container machine run`` argv for ``command``."""
+    return [
+        *RUNTIMES["container"].prefix,
+        "run",
+        "--name",
+        name,
+        *(["--user", user] if user else []),
+        *(["--cwd", str(workdir)] if workdir else []),
+        *(["--interactive", "--tty"] if interactive else []),
+        "--",
+        # The guest joins the arguments and hands them to the user's shell to parse.
+        shlex.join(command),
+    ]
+
+
+def _machine_state(name: str) -> str:
+    spec = RUNTIMES["container"]
+    command = [*spec.prefix, "list", "--format", "json"]
+    result = run(command, capture=True, check=False)
+    if result.returncode != 0:
+        detail = (result.stderr or "").strip() or "no error message"
+        raise ToolError(f"cannot list container machines: {detail}")
+    try:
+        machines = json.loads(result.stdout)
+    except json.JSONDecodeError as error:
+        raise ToolError(f"unexpected output from container: {error}") from error
+    for machine in machines:
+        if machine.get("id") == name:
+            return "running" if spec.is_running(machine) else "stopped"
+    return "absent"
+
+
 def state(runtime: str, name: str) -> str:
-    """``"absent"``, ``"stopped"`` or ``"running"``, from a single ``inspect``."""
+    """``"absent"``, ``"stopped"`` or ``"running"``, from a single runtime call."""
+    if runtime == "container":
+        return _machine_state(name)
     spec = RUNTIMES[runtime]
     result = run([*spec.prefix, "inspect", name], capture=True, check=False)
     if result.returncode != 0:
@@ -146,7 +195,6 @@ def state(runtime: str, name: str) -> str:
         found = json.loads(result.stdout)
     except json.JSONDecodeError as error:
         raise ToolError(f"unexpected output from {runtime} inspect: {error}") from error
-    # Some `container` releases report a missing container as an empty list.
     if not found:
         return "absent"
     return "running" if spec.is_running(found[0]) else "stopped"
@@ -161,6 +209,59 @@ def require_runtime(runtime: str) -> None:
         lines = (info.stderr or info.stdout or "").strip().splitlines()
         detail = lines[-1] if lines else spec.unavailable
         raise ToolError(f"cannot use {runtime}: {detail}{spec.hint}")
+
+
+def workspace_path(value: object) -> Path:
+    """Resolve the workspace setting to an existing directory."""
+    workspace = Path(str(value)).expanduser().resolve()
+    if not workspace.is_dir():
+        raise ToolError(f"workspace directory does not exist: {workspace}")
+    return workspace
+
+
+def init_docker(s: Settings, opts: argparse.Namespace, name: str, current: str) -> None:
+    """Replace any leftover container with a new one."""
+    if current == "stopped":
+        run([*RUNTIMES["docker"].prefix, "rm", name], capture=True)
+    workspace = workspace_path(
+        s.get("workspace", opts.workspace, default=str(Path.cwd()))
+    )
+    image = s.get("image", opts.image, default=DEFAULT_IMAGE)
+    LOG.info("Creating sandbox from %s", image)
+    run(
+        run_command(
+            name,
+            image,
+            workspace,
+            s.get(
+                "container_workspace",
+                opts.container_workspace,
+                default=DEFAULT_CONTAINER_WORKSPACE,
+            ),
+            s.get("init_command", default=DEFAULT_INIT),
+        )
+    )
+
+
+def init_machine(
+    s: Settings, opts: argparse.Namespace, name: str, current: str
+) -> None:
+    """Create the machine, or boot it: a stopped one keeps its disk."""
+    if opts.container_workspace:
+        raise ToolError("--container-workspace does not apply to --runtime container")
+    if current == "stopped":
+        run(machine_run_command(name, ["true"]))
+        return
+    workspace = workspace_path(
+        s.get("workspace", opts.workspace, default=str(Path.cwd()))
+    )
+    if not workspace.is_relative_to(Path.home().resolve()):
+        raise ToolError(
+            f"a container machine only sees the home directory, not {workspace}"
+        )
+    image = s.get("image", opts.image, default=DEFAULT_IMAGE)
+    LOG.info("Creating sandbox machine from %s", image)
+    run(machine_create_command(name, image))
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -190,13 +291,16 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--workspace",
         type=Path,
-        help="host directory to mount (default: current directory)",
+        help="host directory to work in (default: current directory)",
     )
     parser.add_argument(
         "--container-workspace",
-        help=f"mount point (default {DEFAULT_CONTAINER_WORKSPACE})",
+        help=f"Docker mount point (default {DEFAULT_CONTAINER_WORKSPACE})",
     )
-    parser.add_argument("--user", help=f"user for shell/exec (default {DEFAULT_USER})")
+    parser.add_argument(
+        "--user",
+        help=f"user for shell/exec (default {DEFAULT_USER}; your own user in a machine)",
+    )
     parser.add_argument(
         "--login-shell", help=f"shell for --shell (default {DEFAULT_SHELL})"
     )
@@ -214,11 +318,11 @@ def cli(argv: Sequence[str] | None) -> int:
         return 0
     s = Settings("sandbox", load_config(opts.config))
     name = s.get("name", opts.name, default=DEFAULT_NAME)
-    user = s.get("user", opts.user, default=DEFAULT_USER)
     runtime = s.get(
         "runtime", opts.runtime, default=DEFAULT_RUNTIME, cast=parse_runtime
     )
     require_runtime(runtime)
+    machine = runtime == "container"
     container = RUNTIMES[runtime].prefix
 
     if opts.init:
@@ -226,31 +330,7 @@ def cli(argv: Sequence[str] | None) -> int:
         if current == "running":
             LOG.warning("Sandbox %s is already running", name)
         else:
-            if current == "stopped":
-                run([*container, "rm", name], capture=True)
-            workspace = (
-                Path(s.get("workspace", opts.workspace, default=str(Path.cwd())))
-                .expanduser()
-                .resolve()
-            )
-            if not workspace.is_dir():
-                raise ToolError(f"workspace directory does not exist: {workspace}")
-            image = s.get("image", opts.image, default=DEFAULT_IMAGE)
-            LOG.info("Creating sandbox from %s", image)
-            run(
-                run_command(
-                    name,
-                    image,
-                    workspace,
-                    s.get(
-                        "container_workspace",
-                        opts.container_workspace,
-                        default=DEFAULT_CONTAINER_WORKSPACE,
-                    ),
-                    s.get("init_command", default=DEFAULT_INIT),
-                    runtime,
-                )
-            )
+            (init_machine if machine else init_docker)(s, opts, name, current)
             time.sleep(s.get("wait_seconds", default=DEFAULT_WAIT_S, cast=float))
             if state(runtime, name) != "running":
                 raise ToolError("failed to create the sandbox")
@@ -258,38 +338,38 @@ def cli(argv: Sequence[str] | None) -> int:
     elif (opts.shell or opts.command) and state(runtime, name) != "running":
         raise ToolError("sandbox is not running; use --init first")
 
-    if opts.shell:
-        run(
-            [
-                *container,
-                "exec",
-                "--user",
-                user,
-                "--interactive",
-                "--tty",
-                name,
-                s.get("shell", opts.login_shell, default=DEFAULT_SHELL),
-                "-l",
-            ]
-        )
-    if opts.command:
-        run(
-            [
-                *container,
-                "exec",
-                "--user",
-                user,
-                name,
-                "/bin/bash",
-                "-c",
-                opts.command,
-            ]
-        )
+    if opts.shell or opts.command:
+        # A machine's account is the host user, and it starts in the current directory.
+        user = s.get("user", opts.user, default=None if machine else DEFAULT_USER)
+        workdir = s.get("workspace", opts.workspace, default=None) if machine else None
+        if workdir is not None:
+            workdir = workspace_path(workdir)
+
+        def inside(command: list[str], *, interactive: bool = False) -> list[str]:
+            if machine:
+                return machine_run_command(
+                    name,
+                    command,
+                    user=user,
+                    workdir=workdir,
+                    interactive=interactive,
+                )
+            flags = ["--interactive", "--tty"] if interactive else []
+            return [*container, "exec", "--user", user, *flags, name, *command]
+
+        if opts.shell:
+            shell = s.get("shell", opts.login_shell, default=DEFAULT_SHELL)
+            run(inside([shell, "-l"], interactive=True))
+        if opts.command:
+            run(inside(["/bin/bash", "-c", opts.command]))
 
     if opts.cleanup:
         current = state(runtime, name)
         if current == "absent":
             LOG.warning("No sandbox container to clean up")
+        elif machine:
+            run([*container, "rm", name], capture=True)  # stops it first
+            LOG.info("Sandbox cleaned up")
         else:
             # A running one was started with --rm, so the runtime removes it once it has
             # stopped; removing it here as well would race with that. A stopped one is a
